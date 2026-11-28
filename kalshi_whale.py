@@ -1421,7 +1421,7 @@ LEGEND = ("Key: ⭐ buy · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/�
           + "🧪 412/600 won = last 2 weeks in this market: how often that side won from this price & time left (on ⭐/🔒: past calls with the same setup) · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
           + "↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
-          + "⏰ time pattern: this market/hour's DOWN side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ soon — buy, set the sell, out by the time shown (graded separately) · "
+          + "⏰ time pattern: this market/hour's side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ soon — buy, set the sell, out by the time shown (graded separately) · "
           + ("send 'all' (9 markets) or 'core' (5 coins) to this topic to switch channel" if CRYPTO else "limit only = wide spread"))
 
 
@@ -1458,7 +1458,10 @@ def with_trend(txt, tr):
 PATTERNS = ([dict(m=("BTC",), h=9, w="59-60%", px=49, n=244, roi="+15%"),
              dict(m=("ETH", "SOL", "XRP", "DOGE"), h=9, w="55%", px=50, n=1193, roi="+5%")] if CRYPTO else
             [dict(m=("PALLADIUM",), h=9, w="55-57%", px=49, n=153, roi="+9-13%"), dict(m=("PALLADIUM",), h=10, w="55-66%", px=50, n=150, roi="+14-19%"),
-             dict(m=("PLATINUM",), h=2, w="60-64%", px=53, n=169, roi="+12%"), dict(m=("PLATINUM",), h=19, w="60-63%", px=53, n=169, roi="+10-12%")])   # WTI 8 PM removed 2026-11-27: no longer passes both halves
+             dict(m=("PLATINUM",), h=2, w="60-64%", px=53, n=169, roi="+12%"), dict(m=("PLATINUM",), h=19, w="60-63%", px=53, n=169, roi="+10-12%"),
+             # added 2026-11-28: futures' daily-break hour; passes both halves + trading test (+3.5% / +3.2%)
+             dict(m=("GOLD", "SILVER", "WTI", "BRENT", "COPPER", "NATGAS", "PALLADIUM", "PLATINUM"), h=17, side="UP", w="57-58%", px=53, n=721, roi="+3%")])
+# WTI 8 PM removed 2026-11-27: no longer passes both halves
 PAT_MAXPX = 0.60     # the edge was measured near even money: skip once DOWN already costs more than this
 
 
@@ -1472,12 +1475,12 @@ def pattern_note(L_, c, q, tk):
     h = datetime.fromtimestamp(q["t1"] - 900, ET).hour
     pt = next((x for x in PATTERNS if c in x["m"] and x["h"] == h), None)
     if not pt: return ""
-    yb, ya = live_book(tk) or (q["bid"], q["ask"]); dpx = 1 - yb
-    txt = f"⏰ {c} at {hr_txt(h)} ET: DOWN won {pt['w']} at ~{pt['px']}¢ in both test halves ({pt['n']:,} windows, {pt['roi']} after fees)"
-    if dpx > PAT_MAXPX: return txt + f" · DOWN already {cents(dpx)}: edge gone, skip"
+    yb, ya = live_book(tk) or (q["bid"], q["ask"]); sd = pt.get("side", "DOWN"); dpx = ya if sd == "UP" else 1 - yb
+    txt = f"⏰ {c} at {hr_txt(h)} ET: {sd} won {pt['w']} at ~{pt['px']}¢ in both test halves ({pt['n']:,} windows, {pt['roi']} after fees)"
+    if dpx > PAT_MAXPX: return txt + f" · {sd} already {cents(dpx)}: edge gone, skip"
     if 9 <= q["tl"] <= 13.5 and not any(x["tk"] == tk for x in L_.pat):
-        L_.pat.append(dict(t1=q["t1"], c=c, tk=tk, side=0, px=round(dpx, 2), h=h))
-    return txt + f" → ⏰ buy DOWN ≤{cents(PAT_MAXPX)}, hold to close"
+        L_.pat.append(dict(t1=q["t1"], c=c, tk=tk, side=int(sd == "UP"), px=round(dpx, 2), h=h))
+    return txt + f" → ⏰ buy {sd} ≤{cents(PAT_MAXPX)}, hold to close"
 
 
 def pat_txt(L_):
@@ -1934,7 +1937,7 @@ def results_c(L_, t1, rows, send=True):
               + (" · settled its way" if x.get("won") else "") for x in sw_]
         L += [f"💸 {x['c']} {'UP' if x['up'] else 'DOWN'} {cents(x['entry'])} → {cents(x['tgt'])} {'✅ popped' if x['hit'] else '❌ no pop'}"
               for x in L_.scalpc if not x.get("open") and int(round(x["t1"])) == int(t1)]
-        L += [f"⏰ {x['c']} DOWN {cents(x['px'])} ({hr_txt(x['h'])} pattern) {'✅' if x['won'] else '❌'}" for x in L_.pat if "won" in x and int(round(x["t1"])) == int(t1)]
+        L += [f"⏰ {x['c']} {'UP' if x['side'] else 'DOWN'} {cents(x['px'])} ({hr_txt(x['h'])} pattern) {'✅' if x['won'] else '❌'}" for x in L_.pat if "won" in x and int(round(x["t1"])) == int(t1)]
         tail = [line, lean_line(L_), scalpc_txt(L_), pat_txt(L_)] + market_wl(L_) + ["", LEGEND]
         if not send: return n, k, L, [x for x in tail if x and x != LEGEND]   # bundled push adds the key once, at the bottom
         notify((f"{'✅' if n == k else '🎯'} {n}/{k} calls right" if k else "no calls") + f" · {et(t1 - 900)}–{et(t1)}" + (f" · today {rec}" if rec else ""),
