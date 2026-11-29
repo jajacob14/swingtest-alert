@@ -1455,8 +1455,8 @@ def with_trend(txt, tr):
 # ⏰ time patterns (research_timepat.py, 2026-11-27, 101 days, split old 70% / new 30% of days): the DOWN side at
 # ~12 min left won more often than Kalshi priced it, in BOTH halves, and buying it at the ask + fee made money in both.
 # Picked on the same data, so they are tracked live as their own ⏰ tally (not ⭐ calls) to prove themselves.
-PATTERNS = ([dict(m=("BTC",), h=9, w="59-60%", px=49, n=244, roi="+15%"),
-             dict(m=("ETH", "SOL", "XRP", "DOGE"), h=9, w="55%", px=50, n=1193, roi="+5%")] if CRYPTO else
+PATTERNS = ([dict(m=("BTC",), h=9, w="61%", px=51, n=176, roi="+15-17%", wd=True),       # weekdays only (US open): weekends +2% (2026-11-29)
+             dict(m=("ETH", "SOL", "XRP", "DOGE"), h=9, w="55-57%", px=52, n=869, roi="+3-7%", wd=True)] if CRYPTO else
             [dict(m=("PALLADIUM",), h=9, w="55-57%", px=49, n=153, roi="+9-13%"), dict(m=("PALLADIUM",), h=10, w="55-66%", px=50, n=150, roi="+14-19%"),
              dict(m=("PLATINUM",), h=2, w="60-64%", px=53, n=169, roi="+12%"), dict(m=("PLATINUM",), h=19, w="60-63%", px=53, n=169, roi="+10-12%"),
              # added 2026-11-28: futures' daily-break hour; passes both halves + trading test (+3.5% / +3.2%)
@@ -1473,10 +1473,11 @@ def pattern_note(L_, c, q, tk):
     the first sighting at 9-13.5 min left (DOWN ≤60¢) is logged as a ⏰ pick and graded at the close."""
     if not tk or not q.get("t1"): return ""
     h = datetime.fromtimestamp(q["t1"] - 900, ET).hour
-    pt = next((x for x in PATTERNS if c in x["m"] and x["h"] == h), None)
+    wkday = datetime.fromtimestamp(q["t1"] - 900, ET).weekday() < 5
+    pt = next((x for x in PATTERNS if c in x["m"] and x["h"] == h and (wkday or not x.get("wd"))), None)
     if not pt: return ""
     yb, ya = live_book(tk) or (q["bid"], q["ask"]); sd = pt.get("side", "DOWN"); dpx = ya if sd == "UP" else 1 - yb
-    txt = f"⏰ {c} at {hr_txt(h)} ET: {sd} won {pt['w']} at ~{pt['px']}¢ in both test halves ({pt['n']:,} windows, {pt['roi']} after fees)"
+    txt = f"⏰ {c} at {hr_txt(h)} ET{' (weekdays)' if pt.get('wd') else ''}: {sd} won {pt['w']} at ~{pt['px']}¢ in both test halves ({pt['n']:,} windows, {pt['roi']} after fees)"
     if dpx > PAT_MAXPX: return txt + f" · {sd} already {cents(dpx)}: edge gone, skip"
     if 9 <= q["tl"] <= 13.5 and not any(x["tk"] == tk for x in L_.pat):
         L_.pat.append(dict(t1=q["t1"], c=c, tk=tk, side=int(sd == "UP"), px=round(dpx, 2), h=h))
