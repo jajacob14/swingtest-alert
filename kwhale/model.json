@@ -1,14 +1,14 @@
 {
- "trained": 1795910643,
+ "trained": 1795952110,
  "flow_coverage": 0.996,
- "whale_events": 31826,
+ "whale_events": 31829,
  "weeks": {
   "windows": 11074,
   "test": {
    "windows": 3323,
-   "rows": 31072,
-   "ll_model": 0.5158,
-   "ll_kalshi": 0.5153,
+   "rows": 31073,
+   "ll_model": 0.5159,
+   "ll_kalshi": 0.5156,
    "acc_model": 0.743,
    "acc_kalshi": 0.743,
    "trades": 14,
@@ -41,7 +41,7 @@
    "GOLD": {
     "windows": 390,
     "rows": 3648,
-    "ll_model": 0.4809,
+    "ll_model": 0.4808,
     "ll_kalshi": 0.4782,
     "acc_model": 0.763,
     "acc_kalshi": 0.765,
@@ -54,7 +54,7 @@
     "rows": 4346,
     "ll_model": 0.506,
     "ll_kalshi": 0.5087,
-    "acc_model": 0.755,
+    "acc_model": 0.754,
     "acc_kalshi": 0.752,
     "trades": 3,
     "win": 0.667,
@@ -72,11 +72,11 @@
     "roi": null
    },
    "PLATINUM": {
-    "windows": 391,
-    "rows": 3556,
-    "ll_model": 0.5215,
-    "ll_kalshi": 0.5203,
-    "acc_model": 0.74,
+    "windows": 390,
+    "rows": 3547,
+    "ll_model": 0.5224,
+    "ll_kalshi": 0.5212,
+    "acc_model": 0.739,
     "acc_kalshi": 0.741,
     "trades": 0,
     "win": null,
@@ -87,19 +87,19 @@
     "rows": 3626,
     "ll_model": 0.4833,
     "ll_kalshi": 0.4832,
-    "acc_model": 0.762,
+    "acc_model": 0.761,
     "acc_kalshi": 0.765,
     "trades": 0,
     "win": null,
     "roi": null
    },
    "WTI": {
-    "windows": 457,
-    "rows": 4340,
-    "ll_model": 0.5454,
-    "ll_kalshi": 0.5441,
-    "acc_model": 0.719,
-    "acc_kalshi": 0.718,
+    "windows": 458,
+    "rows": 4350,
+    "ll_model": 0.5461,
+    "ll_kalshi": 0.5448,
+    "acc_model": 0.718,
+    "acc_kalshi": 0.717,
     "trades": 0,
     "win": null,
     "roi": null
@@ -653,7 +653,7 @@
  "low": {
   "weeks": {
    "test": {
-    "rows": 14404,
+    "rows": 14402,
     "base": 0.206,
     "trades": 0
    },
@@ -684,8 +684,8 @@
      "trades": 0
     },
     "PLATINUM": {
-     "rows": 1838,
-     "base": 0.207,
+     "rows": 1844,
+     "base": 0.206,
      "trades": 0
     },
     "SILVER": {
@@ -694,8 +694,8 @@
      "trades": 0
     },
     "WTI": {
-     "rows": 1700,
-     "base": 0.231,
+     "rows": 1692,
+     "base": 0.229,
      "trades": 0
     }
    }
