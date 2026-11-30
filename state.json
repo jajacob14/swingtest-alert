@@ -31,7 +31,7 @@
   "PLATINUM": "KXPLATINUM15M-26NOV271445-45",
   "PALLADIUM": "KXPALLADIUM15M-26NOV271445-45"
  },
- "skipslot": "2026-11-29 19:07",
+ "skipslot": "2026-11-29 19:22",
  "lpos": {},
  "skipped": {
   "12:00\u201312:15": [
@@ -471,14 +471,14 @@
   "PLATINUM": true
  },
  "open": {
-  "BRENT": false,
-  "WTI": false,
+  "BRENT": true,
+  "WTI": true,
   "NATGAS": true,
   "GOLD": true,
   "SILVER": true,
   "COPPER": true,
-  "PLATINUM": false,
-  "PALLADIUM": false
+  "PLATINUM": true,
+  "PALLADIUM": true
  },
  "nightpulse": "14:20",
  "ana": {
@@ -9319,7 +9319,7 @@
   "PALLADIUM": "weak"
  },
  "preds": {},
- "pl_slot": "19:03",
+ "pl_slot": "19:18",
  "pcal": {
   "BRENT": {
    "a": 0.0388,
@@ -9656,7 +9656,7 @@
    }
   }
  },
- "boardslot": "19:10",
+ "boardslot": "19:20",
  "kp": {
   "BRENT": {
    "p": 0.884,
