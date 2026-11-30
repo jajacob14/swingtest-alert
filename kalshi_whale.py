@@ -1457,11 +1457,10 @@ def with_trend(txt, tr):
 # Picked on the same data, so they are tracked live as their own ⏰ tally (not ⭐ calls) to prove themselves.
 PATTERNS = ([dict(m=("BTC",), h=9, w="61%", px=51, n=176, roi="+15-17%", wd=True),       # weekdays only (US open): weekends +2% (2026-11-29)
              dict(m=("ETH", "SOL", "XRP", "DOGE"), h=9, w="55-57%", px=52, n=869, roi="+3-7%", wd=True)] if CRYPTO else
-            [dict(m=("PALLADIUM",), h=9, w="55-57%", px=49, n=153, roi="+9-13%"), dict(m=("PALLADIUM",), h=10, w="55-66%", px=50, n=150, roi="+14-19%"),
-             dict(m=("PLATINUM",), h=2, w="60-64%", px=53, n=169, roi="+12%"), dict(m=("PLATINUM",), h=19, w="60-63%", px=53, n=169, roi="+10-12%"),
+            [dict(m=("PLATINUM",), h=2, w="60-64%", px=53, n=169, roi="+12%"), dict(m=("PLATINUM",), h=19, w="60-63%", px=53, n=169, roi="+10-12%"),
              # added 2026-11-28: futures' daily-break hour; passes both halves + trading test (+3.5% / +3.2%)
              dict(m=("GOLD", "SILVER", "WTI", "BRENT", "COPPER", "NATGAS", "PALLADIUM", "PLATINUM"), h=17, side="UP", w="57-58%", px=53, n=721, roi="+3%")])
-# WTI 8 PM removed 2026-11-27: no longer passes both halves
+# WTI 8 PM removed 2026-11-27, PALLADIUM 9 & 10 AM removed 2026-11-30: no longer pass both halves (live 1-4)
 PAT_MAXPX = 0.60     # the edge was measured near even money: skip once DOWN already costs more than this
 
 
