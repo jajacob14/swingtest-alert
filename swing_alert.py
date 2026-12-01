@@ -3079,10 +3079,24 @@ def fav_table():
     return _FAVT
 
 
+_HOL = {"t": 0, "w": []}
+
+
+def holiday_now():
+    """holidays.json window in effect now (US Eastern), else None: no tested-favorite calls while futures are closed/closing early."""
+    if time.time() - _HOL["t"] > 600:
+        _HOL["t"] = time.time()
+        try: _HOL["w"] = json.load(open("holidays.json")).get("windows", [])
+        except Exception as e: print("holidays.json:", e)
+    t = dt.datetime.now(ET).strftime("%Y-%m-%d %H:%M")
+    return next((w for w in _HOL["w"] if w["start"] <= t <= w["end"]), None)
+
+
 def fav_call(st, mkt, a, lv, px):
     """⭐ BUY the side Kalshi already favors ≥80% at the 12/9/6-min check, when that exact setup (market, minutes left,
     price band, model agreeing) has won ≥88% in the live log. Fewer surprises, smaller payouts."""
     if not FAV_ON or a.get("p_up") is None or "T" not in a: return False
+    if (hw := holiday_now()): st.setdefault("favwhy", {})[mkt] = f"🎄 holiday hours ({hw['why']}): no calls until {hw['end']} ET"; return False
     T = a["T"]; left = 12 if 10.8 < T <= 12.0 else 9 if 7.8 < T <= 9.0 else 6 if 4.8 < T <= 6.0 else None   # same moment as the tested snapshots (T ≤ checkpoint): calls fired up to 0.6 min early won 84% vs 88%+
     W = st.setdefault("favwhy", {})
     if left is None or left not in FAV_LEFTS: W[mkt] = f"waits for the {'/'.join(map(str, FAV_LEFTS))}-min checks"; return False

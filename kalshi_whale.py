@@ -1375,6 +1375,25 @@ def sell_plan(px, tl, t1):
     return f" → 💰 sell {cents(tg)} (~{max(1, round(r * 4))} in 4 hit)"
 
 
+_HOL = {"t": 0, "w": []}
+
+
+def holiday_now(now=None):
+    """The holidays.json window we're in (commodities only; crypto trades through holidays), else None. Re-read every 10 min."""
+    if CRYPTO: return None
+    if time.time() - _HOL["t"] > 600:
+        _HOL["t"] = time.time()
+        try: _HOL["w"] = json.load(open("holidays.json")).get("windows", [])
+        except Exception as e: print("holidays.json:", e, flush=True)
+    t = datetime.fromtimestamp(now or time.time(), ET).strftime("%Y-%m-%d %H:%M")
+    return next((w for w in _HOL["w"] if w["start"] <= t <= w["end"]), None)
+
+
+def holiday_banner():
+    w = holiday_now()
+    return f"🎄 Holiday hours ({w['why']}): futures closed or closing early — no new ⭐ calls or ⏰ picks until {w['end']} ET" if w else ""
+
+
 def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
     """Lock the window's first call once it is ≥85% now AND a minute ago (same side, model agrees). After that the call
     never changes: a later lean the other way is a warning, logged as a switch, never graded."""
@@ -1391,6 +1410,7 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
             return "flip" if new else "against"
         return "locked"    # ordinary swings (even past 50/50) are not announced as trouble
     m = p if mid is None else mid; pm = m - (dm1 or 0.0)
+    if holiday_now(): return None                                          # 🎄 no new calls in holiday hours (existing calls still tracked)
     if px is not None and px > CALL_MAXP: return None
     if SELECT and tl < CALL_MINLEFT: return None                           # too late to buy and take profit
     if sr is not None and max(p, 1 - p) >= CALL_T and max(m, 1 - m) >= CALL_T:
@@ -1470,7 +1490,7 @@ def hr_txt(h): return f"{(h % 12) or 12} {'AM' if h < 12 else 'PM'}"
 def pattern_note(L_, c, q, tk):
     """'⏰ BTC at 9 AM ET: DOWN won 59-60% …' under the market on the opening push and check-ins of a matching window;
     the first sighting at 9-13.5 min left (DOWN ≤60¢) is logged as a ⏰ pick and graded at the close."""
-    if not tk or not q.get("t1"): return ""
+    if not tk or not q.get("t1") or holiday_now(): return ""
     h = datetime.fromtimestamp(q["t1"] - 900, ET).hour
     wkday = datetime.fromtimestamp(q["t1"] - 900, ET).weekday() < 5
     pt = next((x for x in PATTERNS if c in x["m"] and x["h"] == h and (wkday or not x.get("wd"))), None)
@@ -1669,7 +1689,7 @@ def board_c(L_, R, preds, b, closed=(), res=None):
         [f"🎯 Last window {et(b - 1800)}–{et(b - 900)}: " + (f"{R_[0]}/{R_[1]} {'calls ' if SELECT else ''}right" if R_[1] else "no calls")] + R_[2] + [""] + R_[3] + ["", f"━━ ⏱ {et(b)} window ━━"]
     pass
     if nob: rows.append("🚫 Don't buy: " + ", ".join(nob))
-    rows = scalp_first(swb) + rows
+    rows = scalp_first(swb) + ([hb] if (hb := holiday_banner()) else []) + rows
     if closed: rows.append("Closed: " + ", ".join(closed))
     tail = [(f"⭐ CALL = ≥{STRONG:.0%} sure (backtest ~87% right, ~92% at the final call) · ⏸ = under {STRONG:.0%}, no call · " if SELECT else
              f"⭐ ≥{STRONG:.0%} sure (~87% right) · 🔹 {TOSS:.0%}-{STRONG:.0%} · ⚪ toss-up · " if TIERS else "% = chance it settles that way · ")
@@ -1881,7 +1901,7 @@ def update9_c(L_, R, upd, b):
         else: same.append(f"{c} {d} {ps:.0%}")
     if not rows and not same: return
     if same: rows.append(("🚫 Don't buy: " if SELECT else "Same: ") + (", " if SELECT else " · ").join(same))
-    rows = scalp_first(swl) + rows
+    rows = scalp_first(swl) + ([hb] if (hb := holiday_banner()) else []) + rows
     m = f"{round(left)} min left" if left is not None else ""
     if SELECT:
         head = ("🔒 " + ", ".join(calls)) if calls else "don't buy yet"
@@ -2036,7 +2056,7 @@ def final_c(L_, R, fin, b):
         rows.append(f"{mark(ps)} {c} {d} {ps:.0%} · K {kp:.0%} {arrow(q, up)}" + (" · toss-up" if TIERS and ps < TOSS else "") + ch)
         if (fn := flow_note(flow_of(L_, c, tk), up)): rows.append(fn)
     if not rows: return
-    rows = scalp_first(swf) + rows
+    rows = scalp_first(swf) + ([hb] if (hb := holiday_banner()) else []) + rows
     rec, line = wl_line(L_); u5 = u5_txt(L_)
     tail = scoreboard(L_) if SELECT else [x for x in ((f"Final calls today: {u5}" if u5 else ""), line) if x]
     pick = (("🔒 " if SELECT else "⭐ ") + ", ".join(strong)) if strong else ("don't buy" if SELECT else "no strong picks")

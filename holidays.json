@@ -1,0 +1,15 @@
+{
+ "_note": "Futures holiday hours (US Eastern). During a window the commodity bots make NO ⭐ calls, oilalerts tested-favorite calls or ⏰ picks: once futures close early, Kalshi's 80% favorites turned into coin flips (Black Friday 2026-11-27, 1-5 PM ET: 48% right). Times are conservative estimates of CME early closes; edit freely. Crypto is unaffected (it trades through holidays).",
+ "windows": [
+  {"start": "2026-12-24 12:30", "end": "2026-12-27 18:00", "why": "Christmas: early close Dec 24, closed Dec 25"},
+  {"start": "2026-12-31 12:30", "end": "2027-01-03 18:00", "why": "New Year: thin Dec 31 afternoon, closed Jan 1"},
+  {"start": "2027-01-18 12:30", "end": "2027-01-18 23:59", "why": "Martin Luther King Jr. Day: early close"},
+  {"start": "2027-02-15 12:30", "end": "2027-02-15 23:59", "why": "Presidents Day: early close"},
+  {"start": "2027-03-26 00:00", "end": "2027-03-28 18:00", "why": "Good Friday: closed"},
+  {"start": "2027-05-31 12:30", "end": "2027-05-31 23:59", "why": "Memorial Day: early close"},
+  {"start": "2027-06-18 12:30", "end": "2027-06-18 23:59", "why": "Juneteenth (observed): early close"},
+  {"start": "2027-07-05 12:30", "end": "2027-07-05 23:59", "why": "Independence Day (observed): early close"},
+  {"start": "2027-09-06 12:30", "end": "2027-09-06 23:59", "why": "Labor Day: early close"},
+  {"start": "2027-11-25 00:00", "end": "2027-11-26 23:59", "why": "Thanksgiving + Black Friday early close"}
+ ]
+}

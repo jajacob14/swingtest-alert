@@ -1,0 +1,30 @@
+name: overwatch
+# 🛡 Every 20 min: report failures (with the error), restart a bot whose run died, flag silent bots and upcoming
+# holiday hours. Never edits code. You control it: "overwatch pause|resume|status" on any bot topic, or overwatch.json.
+on:
+  schedule:
+    - cron: "4,24,44 * * * *"
+  workflow_dispatch:
+permissions: {actions: write, contents: read}
+concurrency: {group: overwatch, cancel-in-progress: false}
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: restore overwatch memory (what it already told you)
+        uses: actions/cache/restore@v4
+        with: {path: ow_state.json, key: "ow-${{ github.run_id }}", restore-keys: "ow-"}
+      - run: pip install -q requests
+      - run: python overwatch.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          KC_NTFY_TOPIC: ${{ secrets.KC_NTFY_TOPIC }}
+          KW_NTFY_TOPIC: ${{ secrets.KW_NTFY_TOPIC }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      - name: save overwatch memory
+        if: always()
+        uses: actions/cache/save@v4
+        with: {path: ow_state.json, key: "ow-${{ github.run_id }}"}

@@ -1,0 +1,6 @@
+{
+ "_note": "🛡 Overwatch settings (you're in charge). enabled=false: it only reports, never restarts. auto_restart=false: same. Or send 'overwatch pause' / 'overwatch resume' / 'overwatch status' to any bot topic.",
+ "enabled": true,
+ "auto_restart": true,
+ "silence_min": 35
+}
