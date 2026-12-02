@@ -978,8 +978,8 @@ def scorecard(st):
     if not len(today) and not pending and not has_preds: return  # nothing to report
     cnt = lambda d: (int(d.won.astype(bool).sum()), int((~d.won.astype(bool)).sum())) if len(d) else (0, 0)
     r30, w30 = cnt(half); rt, wt = cnt(today)
-    lines = [f"This window ({lo:%-I:%M}–{due:%-I:%M}): {r30} right, {w30} wrong" + (f" ({r30 / (r30 + w30):.0%})" if r30 + w30 else " (no calls)"),
-             f"Today: {rt} right, {wt} wrong" + (f" ({rt / (rt + wt):.0%})" if rt + wt else "")]
+    lines = [f"This window ({lo:%-I:%M}–{due:%-I:%M}): ✅ {r30} right, ❌ {w30} wrong" + (f" ({r30 / (r30 + w30):.0%})" if r30 + w30 else " (no calls)"),
+             f"Today: ✅ {rt} right, ❌ {wt} wrong" + (f" ({rt / (rt + wt):.0%})" if rt + wt else "")]
     fw = fc_line("15-min forecasts this window", lo=lo, hi=due); fd = fc_line(day=due.date()); _, _, _, fby = fc_record(day=due.date())
     lines += [x for x in (fw, fd) if x]
     if fby: lines.append("Forecast W/L by market today: " + " · ".join(f"{NAME.get(m, m)} {a}-{b}" for m, (a, b) in fby.items()))
@@ -996,7 +996,7 @@ def scorecard(st):
         ended = ("UP" if bool(g.up.iloc[0]) else "DOWN") if len(g) else "?"
         call = "no call"
         if len(h):
-            r = h.iloc[-1]; call = f"call BUY {'UP' if r.side == 'YES' else 'DOWN'}{' (early)' if r.get('early') else ''}: {'RIGHT' if r.won else 'WRONG'}"
+            r = h.iloc[-1]; call = f"call BUY {'UP' if r.side == 'YES' else 'DOWN'}{' (early)' if r.get('early') else ''}: {'✅ RIGHT' if r.won else '❌ WRONG'}"
         g2 = g.dropna(subset=["wm", "mid"]).sort_values("left", ascending=False)
         mod = (f"model {int(((g2.wm >= 0.5) == g2.up).sum())}/{len(g2)}, Kalshi {int(((g2.mid >= 0.5) == g2.up).sum())}/{len(g2)}"
                + (" (partial)" if len(g2) < 4 else "")) if len(g2) else ""
@@ -1004,8 +1004,9 @@ def scorecard(st):
         if len(g2):  # what the model said first (earliest snapshot) and whether it matched the result
             f_up = bool(g2.wm.iloc[0] >= 0.5); f_ok = f_up == bool(g2.up.iloc[0])
             fc = (f"{'but' if call == 'no call' and not f_ok else ''} forecast {'UP' if f_up else 'DOWN'} at {int(g2.left.iloc[0])}m left"
-                  f" ({'right' if f_ok else 'wrong'})").strip()
-        lines.append(f"{COLOR[m][0]} {NAME[m]}: ended {ended} · {call}" + (f" · {fc}" if fc else "") + (f" · {mod}" if mod else ""))
+                  f" ({'✅ right' if f_ok else '❌ wrong'})").strip()
+        mark = ("✅" if "✅" in call else "❌") if call != "no call" else ("✅" if fc and "✅" in fc else "❌" if fc else "➖")
+        lines.append(f"{mark} {COLOR[m][0]} {NAME[m]}: ended {ended} · {call}" + (f" · {fc}" if fc else "") + (f" · {mod}" if mod else ""))
     try:
         pdl = pd.read_json(PRED_LOG, lines=True); pdl["c"] = pd.to_datetime(pdl["close"], utc=True).dt.tz_convert(ET)
         ps = pred_summary(pdl[(pdl.c > lo) & (pdl.c <= due)].dropna(subset=["wm", "mid"]))
@@ -1025,7 +1026,7 @@ def scorecard(st):
     lines.append("%K = Kalshi's odds. (n cases) = early setups graded live: 9+ min left, model 60%+, Kalshi near even. "
                  "EARLY 83% vs 53%K means the model was right 83% of the time while Kalshi priced it at 53%.")
     fw_, fl_, _, _ = fc_record(day=due.date())
-    notify(f"W/L {lo:%-I:%M}–{due:%-I:%M}: {r30} right, {w30} wrong · today {rt}-{wt}" + (f" · forecasts {fw_}-{fl_}" if fw_ + fl_ else ""),
+    notify(f"W/L {lo:%-I:%M}–{due:%-I:%M}: ✅ {r30} right, ❌ {w30} wrong · today {rt}-{wt}" + (f" · forecasts {fw_}-{fl_}" if fw_ + fl_ else ""),
            "\n".join(lines), "default")
     # separate alert: markets whose model got 4/4 (or 3/4) of this window's snapshots right
     try:
@@ -1033,8 +1034,8 @@ def scorecard(st):
         four = [m for m in SHOW if m in sc and sc[m][1] >= 4 and sc[m][0] == sc[m][1]]
         three = [m for m in SHOW if m in sc and sc[m][1] >= 4 and sc[m][0] == sc[m][1] - 1]
         if four or three:
-            body = "\n".join((["4/4: " + ", ".join(f"{COLOR[m][0]} {NAME[m]}" for m in four)] if four else []) +
-                              (["3/4: " + ", ".join(f"{COLOR[m][0]} {NAME[m]}" for m in three)] if three else []))
+            body = "\n".join((["✅ 4/4: " + ", ".join(f"{COLOR[m][0]} {NAME[m]}" for m in four)] if four else []) +
+                              (["✅ 3/4: " + ", ".join(f"{COLOR[m][0]} {NAME[m]}" for m in three)] if three else []))
             notify(f"Model on target {lo:%-I:%M}–{due:%-I:%M}", body, "default")
     except Exception as e: print("hot", e)
 
@@ -2157,9 +2158,9 @@ def manage_ls(mkt, px, st, lv):
         _, won = contract_status(k, final=True)
         if won is None: return False
         if pos.get("took_profit"):
-            follow_msg(mkt, pos, "", f"RESULT: prediction {'RIGHT' if won else 'WRONG'} at the close (profit was taken earlier)")
+            follow_msg(mkt, pos, "", f"{'✅' if won else '❌'} RESULT: prediction {'RIGHT' if won else 'WRONG'} at the close (profit was taken earlier)")
         else:
-            follow_msg(mkt, pos, "", f"RESULT: RIGHT, WON (+{(100 - cost) / cost:.0%} on stake)" if won else "RESULT: WRONG, LOST (stake gone)")
+            follow_msg(mkt, pos, "", f"✅ RESULT: RIGHT, WON (+{(100 - cost) / cost:.0%} on stake)" if won else "❌ RESULT: WRONG, LOST (stake gone)")
         log_call(mkt, pos, won); learn_update(st)
         del st["lpos"][mkt]; return True
     if pos.get("held"): return False
@@ -2510,7 +2511,7 @@ def settle_only(st):
             if pd.Timestamp(pos["k"]["close"]) > pd.Timestamp.now(tz="UTC"): continue
             txt, won = contract_status(pos["k"], final=True)
             if won is None: continue
-            follow_msg(mkt, pos, "", f"RESULT: {'RIGHT' if won else 'WRONG'} at the close"); log_call(mkt, pos, won); learn_update(st)
+            follow_msg(mkt, pos, "", f"{'✅' if won else '❌'} RESULT: {'RIGHT' if won else 'WRONG'} at the close"); log_call(mkt, pos, won); learn_update(st)
             del st["lpos"][mkt]; changed = True
         except Exception as e: print("settle", mkt, e)
     return changed
@@ -2825,7 +2826,7 @@ def tally(since_hour=None):
     d = d[d.c >= start]
     if not len(d): notify("Evening tally", "No settled calls yet this evening."); return
     r, w = int(d.won.sum()), int((~d.won.astype(bool)).sum())
-    lines = [f"Since {start:%-I:%M %p}: {r} right, {w} wrong ({r / (r + w):.0%}). Calls claimed {d.prob.mean():.0%} on average."]
+    lines = [f"Since {start:%-I:%M %p}: ✅ {r} right, ❌ {w} wrong ({r / (r + w):.0%}). Calls claimed {d.prob.mean():.0%} on average."]
     for k, g in d.groupby("kind"): lines.append(f"{KIND.get(k, k)}: {int(g.won.sum())}-{int((~g.won.astype(bool)).sum())}")
     lines.append("By market: " + ", ".join(f"{NAME.get(k, k)} {int(g.won.sum())}-{int((~g.won.astype(bool)).sum())}" for k, g in d.groupby("mkt")))
     try:
@@ -2834,7 +2835,7 @@ def tally(since_hour=None):
         if ps: lines.append(f"15-min predictions, every window ({ps['n']} snapshots): model {ps['model']:.0%} vs {ps['kalshi']:.0%}K. "
                             "By min left: " + " · ".join(f"{b}m {v[0]:.0%} vs {v[1]:.0%}K" for b, v in sorted(ps["by"].items(), reverse=True)))
     except Exception: pass
-    notify(f"Evening tally: {r} right, {w} wrong", "\n".join(lines), "high")
+    notify(f"Evening tally: ✅ {r} right, ❌ {w} wrong", "\n".join(lines), "high")
 
 
 def boomdebug():
