@@ -1647,7 +1647,7 @@ def open_call(st, mkt, kind, side, c, lv, px, odds, why, tested, parent=None, pr
     close_t = pd.Timestamp(k["close"]).tz_convert(ET).strftime("%-I:%M")
     is_early = kind == "early" or (left >= 8 and cost <= 0.55)  # called before Kalshi moved
     pos["early"] = is_early
-    title = (f"{NAME[mkt]}: " + ("EARLY · " if is_early else "") + (f"BOOMING {'UP' if up else 'DOWN'} · " if kind == "boom" else "") + f"BUY {'UP' if up else 'DOWN'} · " + (f"{'🟢 ' if prob >= 0.88 else ''}{prob:.0%} to hit by {close_t}" if prob else f"by {close_t}")
+    title = (f"{NAME[mkt]}: " + ("EARLY · " if is_early else "") + (f"BOOMING {'UP' if up else 'DOWN'} · " if kind == "boom" else "") + f"BUY {'UP' if up else 'DOWN'} · " + (f"{prob:.0%} to hit by {close_t}" if prob else f"by {close_t}")
              + (f" · {tg}" if tg else "") + (f" · BIG PAYOUT {1 / cost:.0f}x" if big else ""))
     sig = _SIG.get(mkt); tl = max(left * 0.6, 1)
     tpx = level_for(k["k"], tp, up, tl, sig)
@@ -3132,13 +3132,13 @@ def lean_band(x):
 
 
 def lean_pct(mkt, T, price, side):
-    """' 🟢 83% ends DOWN (🧪 71/88)': the tested chance this lean ends right (this market, minutes left, price band, last
+    """' 83% ends DOWN (🧪 71/88)': the tested chance this lean ends right (this market, minutes left, price band, last
     FAV_DAYS days, nudged toward the price when thin). Calibrated on unseen days: said 92% → won 91%, 87% → 87%."""
     lean_txt(mkt, T, price)   # refreshes the table
     if T is None or price is None: return ""
     r = _LEANT["T"].get(f"{mkt}|{min(CHECKPOINTS, key=lambda b: abs(b - T))}|{lean_band(price)}")
     if not r or r[1] < 20: return ""
-    pe = (r[0] + 20 * price) / (r[1] + 20); c_ = "🟢 " if pe >= 0.80 else "🔴 " if pe < 0.60 else ""
+    pe = (r[0] + 20 * price) / (r[1] + 20); c_ = ""
     return f"{c_}{pe:.0%} ends {side} (🧪 {r[0]:,}/{r[1]:,})"
 
 
