@@ -1108,6 +1108,7 @@ def scalp_prob(R, c, q, up, ask, spread):
 # market per window, with a 3-min hold: on unseen days those calls popped +10¢ ~63% (median wait ~25 s) — but scalps
 # still lost ~19% per $ on average even selling with a limit order, so they stay small and graded separately.
 _SCT = load_json(f"{DIR}/scalp_tick.json", {})
+SCALP_LOG_COLS = ("t", "c", "tk", "up", "entry", "tgt", "p", "t1", "until", "best", "hit")   # scalp_calls.csv.gz layout (never change the order)
 
 
 def tick_prob(c, tk, t1):
@@ -2367,7 +2368,7 @@ def live():
                 if bk and now < x["until"]: x["best"] = round(max(x["best"], bk[0] if x["up"] else 1 - bk[1]), 3)
                 if now >= x["until"] or x["best"] >= x["tgt"] - 1e-9:
                     x.update(open=False, hit=int(x["best"] >= x["tgt"] - 1e-9)); fl = f"{DATA}/scalp_calls.csv.gz"; os.makedirs(DATA, exist_ok=True)
-                    pd.DataFrame([{k_: v for k_, v in x.items() if k_ != "open"}]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
+                    pd.DataFrame([{k_: x.get(k_) for k_ in SCALP_LOG_COLS}]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")  # fixed columns (an extra field broke the CSV on 2026-12-01)
             vol_watch(L_, now)
             live_scalps(L_, now); live_bounces(L_, now)
             for tk_, sh_ in L_.shown.items():   # best price each locked call's side was sellable at after the call (take-profit check)
