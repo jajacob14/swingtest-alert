@@ -47,7 +47,20 @@ else: P("no calls logged yet")
 
 # ───── 💸 scalp calls ─────
 P("\n━━ 💸 SCALP CALLS (scalp_calls) ━━")
-s = K.read_gz(f"{K.DATA}/scalp_calls.csv.gz", ["t", "c", "tk", "up", "entry", "tgt", "p", "t1", "until", "best", "hit"]); num(s, ["t", "up", "entry", "tgt", "p", "t1", "until", "best", "hit"])
+def read_scalp_calls(path):
+    """Tolerant reader: rows written 2026-12-01/02 carry an extra 'm' field (12 values under an 11-column header)."""
+    import csv, gzip
+    cols = ["t", "c", "tk", "up", "entry", "tgt", "p", "t1", "until", "best", "hit"]; rows = []
+    try:
+        with gzip.open(path, "rt") as fh:
+            for r in csv.reader(fh):
+                if not r or r[0] == "t": continue
+                if len(r) == 12: r = r[:10] + r[11:]           # drop the stray 'm' value
+                if len(r) == 11: rows.append(r)
+    except Exception as e: print("scalp_calls read:", e)
+    d = pd.DataFrame(rows, columns=cols); d["up"] = d.up.map({"True": 1, "False": 0, "1": 1, "0": 0, "1.0": 1, "0.0": 0})
+    return d
+s = read_scalp_calls(f"{K.DATA}/scalp_calls.csv.gz"); num(s, ["t", "up", "entry", "tgt", "p", "t1", "until", "best", "hit"])
 s = s.dropna(subset=["t", "hit"]).drop_duplicates(["tk", "up", "t"])
 if len(s):
     s["up"] = s.up.astype(bool)
