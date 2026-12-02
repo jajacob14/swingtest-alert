@@ -74,3 +74,26 @@ for q in QS:
     P(f"      sell side at the ask: median {G.askq.median():.0f} contracts offered · a $20 buy fully fills {fill.mean():.0%} of the time · ROI on those {roi(G[fill]) if fill.any() else float('nan'):+.0%} (n {fill.sum()})")
     P("      by market: " + ", ".join(f"{k} {roi(x):+.0%} (n {len(x)})" for k, x in G.groupby("c")) + " · by minutes left: "
       + ", ".join(f"{k} {roi(x):+.0%} (n {len(x)})" for k, x in G.groupby(pd.cut(G.tl, [0, 3, 6, 9, 12, 15], labels=["0-3", "3-6", "6-9", "9-12", "12-15"]), observed=True)))
+
+# portable model for the live bots (logistic, no strike distance): rolling check + model trained on every day
+FL = [f for f in F if f != "zd"]
+def fitL(D_):
+    mu, sd = D_[FL].mean().to_numpy(), D_[FL].std().replace(0, 1).to_numpy(); Z = lambda E: np.clip((E[FL].to_numpy(float) - mu) / sd, -6, 6)
+    w = np.zeros(len(FL) + 1); Xt = np.column_stack([np.ones(len(D_)), Z(D_)]); y = D_.won.to_numpy()
+    for _ in range(30):
+        p_ = 1 / (1 + np.exp(-Xt @ w)); Wt = p_ * (1 - p_) + 1e-9
+        w -= np.linalg.solve((Xt * Wt[:, None]).T @ Xt + 1.0 * np.eye(len(w)), Xt.T @ (p_ - y))
+    return mu, sd, w, (lambda E: 1 / (1 + np.exp(-np.column_stack([np.ones(len(E)), Z(E)]) @ w)))
+GL = []
+for d in days[3:]:
+    TR, TE = X[X.day < d], X[X.day == d]
+    if len(TR) < 3000 or len(TE) < 100: continue
+    *_, pr = fitL(TR); thr = np.quantile(pr(TR), 0.995); TE = TE.assign(p=pr(TE))
+    G = TE[(TE.p >= thr) & (TE.askq >= 20 / TE.ask)].sort_values("t").groupby("tk").head(1); GL.append(G)
+GL = pd.concat(GL) if GL else pd.DataFrame()
+if len(GL):
+    per = GL.groupby("day").apply(roi)
+    P(f"\nportable logistic, top 0.5% AND $20 fills: {len(GL)} picks · won {GL.won.mean():.1%} · paid {GL.ask.mean() * 100:.0f}¢ · ROI {roi(GL):+.1%} · days positive {(per > 0).sum()}/{len(per)}")
+mu, sd, w, pr = fitL(X); pa = pr(X)
+P("BOUNCE_TICK " + json.dumps(dict(F=FL, mu=[round(float(x), 6) for x in mu], sd=[round(float(x), 6) for x in sd], w=[round(float(x), 5) for x in w],
+                                   T=round(float(np.quantile(pa, .995)), 4), fill_usd=20), separators=(",", ":")))
