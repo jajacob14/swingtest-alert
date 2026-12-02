@@ -1646,7 +1646,7 @@ def open_call(st, mkt, kind, side, c, lv, px, odds, why, tested, parent=None, pr
     close_t = pd.Timestamp(k["close"]).tz_convert(ET).strftime("%-I:%M")
     is_early = kind == "early" or (left >= 8 and cost <= 0.55)  # called before Kalshi moved
     pos["early"] = is_early
-    title = (f"{NAME[mkt]}: " + ("EARLY · " if is_early else "") + (f"BOOMING {'UP' if up else 'DOWN'} · " if kind == "boom" else "") + f"BUY {'UP' if up else 'DOWN'} · " + (f"{prob:.0%} to hit by {close_t}" if prob else f"by {close_t}")
+    title = (f"{NAME[mkt]}: " + ("EARLY · " if is_early else "") + (f"BOOMING {'UP' if up else 'DOWN'} · " if kind == "boom" else "") + f"BUY {'UP' if up else 'DOWN'} · " + (f"{'🟢 ' if prob >= 0.88 else ''}{prob:.0%} to hit by {close_t}" if prob else f"by {close_t}")
              + (f" · {tg}" if tg else "") + (f" · BIG PAYOUT {1 / cost:.0f}x" if big else ""))
     sig = _SIG.get(mkt); tl = max(left * 0.6, 1)
     tpx = level_for(k["k"], tp, up, tl, sig)
@@ -1783,8 +1783,9 @@ def board_line(mkt, a, st):
     kp = (st.get("kp") or {}).get(mkt)
     if kp:
         up = kp["p"] >= 0.5
-        out += (f"\n    Prediction: {'UP' if up else 'DOWN'} {max(kp['p'], 1 - kp['p']):.0%} vs {(kp['mid'] if up else 1 - kp['mid']):.0%}K"
-                + lean_txt(mkt, kp.get("T"), kp["mid"] if up else 1 - kp["mid"]) + f" ({'fresh' if kp['reg'] == 'fresh' else 'delayed'} data) · " + ("CALL SENT" if not kp.get("why_not") else f"no call: {kp['why_not']}"))
+        lp = lean_pct(mkt, kp.get("T"), kp["mid"] if up else 1 - kp["mid"], "UP" if up else "DOWN")
+        out += (f"\n    Prediction: {'UP' if up else 'DOWN'} · " + (lp or f"model {max(kp['p'], 1 - kp['p']):.0%}") + f" · Kalshi {(kp['mid'] if up else 1 - kp['mid']):.0%}"
+                + f" ({'fresh' if kp['reg'] == 'fresh' else 'delayed'} data) · " + ("CALL SENT" if not kp.get("why_not") else f"no call: {kp['why_not']}"))
         ka = (st.get("kalpha") or {}).get(mkt)
         if ka: out += f"\n    Live record: model right {ka['model']:.0%} vs {ka['kalshi']:.0%}K ({ka['n']} checks), trust x{ka['alpha']:.2f}"
     return out
@@ -2397,8 +2398,8 @@ def overview(mkt, st):
     parts = [f"{COLOR[mkt][0]} {NAME[mkt]} {money(mkt, a['px'])}"]
     if kp:
         up = kp["p"] >= 0.5
-        parts.append(f"leans {'UP' if up else 'DOWN'} {max(kp['p'], 1 - kp['p']):.0%} vs {(kp['mid'] if up else 1 - kp['mid']):.0%}K"
-                     + lean_txt(mkt, kp.get("T"), kp["mid"] if up else 1 - kp["mid"]))
+        lp = lean_pct(mkt, kp.get("T"), kp["mid"] if up else 1 - kp["mid"], "UP" if up else "DOWN")
+        parts.append(f"leans {'UP' if up else 'DOWN'} · " + (lp or f"model {max(kp['p'], 1 - kp['p']):.0%}") + f" · Kalshi {(kp['mid'] if up else 1 - kp['mid']):.0%}")
     parts.append(spike_line(mkt, a))
     parts.append("call possible" if kp and not kp.get("why_not") else f"no call yet{': ' + kp['why_not'] if kp and kp.get('why_not') else ''}")
     return " · ".join(parts)
@@ -3127,6 +3128,17 @@ _LEANT = {"t": 0, "T": {}}
 def lean_band(x):
     return next(lab for hi, lab in ((0.2, "0-20"), (0.3, "20-30"), (0.4, "30-40"), (0.5, "40-50"), (0.6, "50-60"), (0.7, "60-70"),
                                     (0.8, "70-80"), (0.85, "80-85"), (0.9, "85-90"), (0.95, "90-95"), (9, "95+")) if x < hi)
+
+
+def lean_pct(mkt, T, price, side):
+    """' 🟢 83% ends DOWN (🧪 71/88)': the tested chance this lean ends right (this market, minutes left, price band, last
+    FAV_DAYS days, nudged toward the price when thin). Calibrated on unseen days: said 92% → won 91%, 87% → 87%."""
+    lean_txt(mkt, T, price)   # refreshes the table
+    if T is None or price is None: return ""
+    r = _LEANT["T"].get(f"{mkt}|{min(CHECKPOINTS, key=lambda b: abs(b - T))}|{lean_band(price)}")
+    if not r or r[1] < 20: return ""
+    pe = (r[0] + 20 * price) / (r[1] + 20); c_ = "🟢 " if pe >= 0.80 else "🔴 " if pe < 0.60 else ""
+    return f"{c_}{pe:.0%} ends {side} (🧪 {r[0]:,}/{r[1]:,})"
 
 
 def lean_txt(mkt, T, price):
