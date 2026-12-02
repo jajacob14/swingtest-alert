@@ -58,7 +58,8 @@ def read_scalp_calls(path):
                 if len(r) == 12: r = r[:10] + r[11:]           # drop the stray 'm' value
                 if len(r) == 11: rows.append(r)
     except Exception as e: print("scalp_calls read:", e)
-    return pd.DataFrame(rows, columns=cols)
+    d = pd.DataFrame(rows, columns=cols); d["up"] = d.up.map({"True": 1, "False": 0, "1": 1, "0": 0, "1.0": 1, "0.0": 0})
+    return d
 s = read_scalp_calls(f"{K.DATA}/scalp_calls.csv.gz"); num(s, ["t", "up", "entry", "tgt", "p", "t1", "until", "best", "hit"])
 s = s.dropna(subset=["t", "hit"]).drop_duplicates(["tk", "up", "t"])
 if len(s):
