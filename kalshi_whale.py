@@ -1397,18 +1397,18 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
     up = p >= 0.5; d = "UP" if up else "DOWN"; f = sh.get("first"); tk = q["tk"]; sub = []
     if ev_ == "new":
         bp = buy_px(L_, tk, up, q); st = sh.get("setup")
-        line = f"⭐ {c} · BUY {d} ≤{cents(bp)} {arrow(q, up)}" + tested(st) + whale_tag(L_, tk, up)
+        line = f"⭐ {c} · BUY {d}{whale_tag(L_, tk, up)} ≤{cents(bp)} {arrow(q, up)}" + tested(st)
         sub.append(sell_plan(bp, q["tl"], q["t1"]).replace(" → ", "", 1) + spread_note(q))
     elif f and ev_ in ("flip", "against"):
         fd = "UP" if f["up"] else "DOWN"; line = f"🚨 {c} · flipped {d} — sell your {fd}" + gated_txt({}, p, mid, q["tl"], c)
     elif f:
         fd = "UP" if f["up"] else "DOWN"; fs = p if f["up"] else 1 - p
-        line = f"🔒 {c} · {fd} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + hold_txt(c, f, mid, q.get("tl")) + whale_tag(L_, tk, f["up"])
+        line = f"🔒 {c} · {fd}{whale_tag(L_, tk, f['up'])} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + hold_txt(c, f, mid, q.get("tl"))
     else:
         line = f"🚫 {c} · don't buy · {'↓DOWN' if not up else '↑UP'} {arrow(q, up)}" + gated_txt(sh, p, mid, q["tl"], c)
     yb, ya = live_book(tk) or (q["bid"], q["ask"])
     if (pn := pattern_note(L_, c, q, tk)): sub.append(pn)
-    if 0.12 <= (yb + ya) / 2 <= 0.88 and (pb := path_brief(q, tk)): sub.append(pb)   # forecast range only while it's still open
+    if (pb := path5_txt(c, tk, q, f["up"] if f else up)): sub.append(pb)
     sl = scalp_call(L_, R, c, q, tk)
     em, rest = spike_read(L_, R, c, q, tk).split(" ", 1)
     scalp = sl.replace("💸 SCALP ", "💸 ") if sl else f"{em} {c} · {rest}"
@@ -1577,28 +1577,48 @@ REV_T = E("KW_REV_T", 0.80)   # only call out a reversal when the other side is 
 WHALE_AGREE = ALERT_WHALE / 2   # net whale money this window on the call's side that counts as "agrees"
 
 
+_P5 = load_json(f"{DIR}/path5.json", {})
+
+
+def path5_txt(c, tk, q, up):
+    """'🔮 next 5 min: DOWN 45¢ → usually 32-58¢ · 1 in 4 reaches 66¢ · 1 in 4 dips to 24¢' for the side you'd hold.
+    From ~3 months of windows (price now, minutes left, calm/wild); checked on a month of unseen days: the range held the
+    5-min price ~48-50% of the time and 'reaches'/'dips' happened ~25-27% of the time (research_path5.py)."""
+    if not _P5 or not tk or q.get("tl", 0) < 5.5: return ""
+    b = live_book(tk); m = (b[0] + b[1]) / 2 if b else (q["bid"] + q["ask"]) / 2
+    if not 0.08 <= m <= 0.92: return ""                      # nearly decided: nothing useful to forecast
+    wild = churn3(tk) >= (_P5.get("wild") or {}).get(c, 9)
+    r = _P5["t"].get(f"{'10-15' if q['tl'] >= 10 else '5-10'}|{min(int(m * 10), 9)}|{'wild' if wild else 'calm'}")
+    if not r: return ""
+    cl = lambda v: min(max(v, 0.01), 0.99)
+    q25, q50, q75 = (cl(m + x) for x in r["q"]); hi, lo = cl(m + r["hi75"]), cl(m + r["lo25"])
+    now, a, b_, reach, dip = (m, q25, q75, hi, lo) if up else (1 - m, 1 - q75, 1 - q25, 1 - lo, 1 - hi)
+    return (f"🔮 next 5 min: {'UP' if up else 'DOWN'} {cents(now)} → usually {cents(a)}–{cents(b_)} · 1 in 4 reaches {cents(reach)}"
+            f" · 1 in 4 dips to {cents(dip)}")
+
+
 def whale_tag(L_, tk, up):
     """' · 🐋 $12,400 agrees' when whale money in THIS window (net, by side) is on the call's side."""
     if L_ is None or not tk: return ""
     d = ((getattr(L_, "meta", None) and L_.meta.get(tk)) or {}).get("dir", 0)
     net = sum(w[2] * w[1] for w in (getattr(L_, "recent", {}) or {}).get(tk, [])) * d * (1 if up else -1)
-    return f" · 🐋 {money(net)} agrees" if d and net >= WHALE_AGREE else ""
+    return f" 🐋{money(net).replace(',000', 'k')}" if d and net >= WHALE_AGREE else ""
 
 
 def sel_row(c, ev_, sh, p, mid, q, L_=None):
     """One short decision line per coin -> (text or None, kind: call / warn / none)."""
     up = p >= 0.5; d = "UP" if up else "DOWN"; f = sh.get("first")
-    if ev_ == "new": return f"⭐ {c} · BUY {d} {arrow(q, up)}" + whale_tag(L_, q.get("tk"), up), "call"
+    if ev_ == "new": return f"⭐ {c} · BUY {d}{whale_tag(L_, q.get('tk'), up)} {arrow(q, up)}", "call"
     if not f: return None, "none"
     fd = "UP" if f["up"] else "DOWN"; fs = p if f["up"] else 1 - p
     if ev_ in ("flip", "against"): return f"🚨 {c} · flipped {d} — sell your {fd}" + gated_txt({}, p, mid, q.get("tl"), c), "warn"
-    return f"🔒 {c} · {fd} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + hold_txt(c, f, mid, q.get("tl")) + whale_tag(L_, q.get("tk"), f["up"]), "call"
+    return f"🔒 {c} · {fd}{whale_tag(L_, q.get('tk'), f['up'])} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + hold_txt(c, f, mid, q.get("tl")), "call"
 
 
 LEGEND = ("Key: ⭐ buy · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/↓DOWN = where the market leans) · ↳ = details for the line above · 💵 max price · 💰 take-profit · "
           + "92% to hit / 70% ends DOWN = the bots' own tested chance this call or lean ends right (past calls with the same setup; else this market, price & time left over 2 weeks) — not Kalshi's price · 🧪 = the record behind it · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
-          + "🐋 = whale money this window is on the same side as the call · ↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
+          + "🐋$12k next to a call = whale money this window is on the same side · 🔮 next 5 min = where that side's price usually goes (half the time inside the range; 1 in 4 reaches / dips that far) · ↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
           + ("🎯 bounce: rare cheap side (top 1%) that has come back to win ~1 in 4-5 — hold to the close, small stake · " if CRYPTO else "") + "⏰ time pattern: this market/hour's side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~3 min (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
           + ("send 'all' (9 markets) or 'core' (5 coins) to this topic to switch channel" if CRYPTO else "limit only = wide spread"))
 
@@ -1829,6 +1849,7 @@ def board_c(L_, R, preds, b, closed=(), res=None):
                 if txt: rows.append(txt)
                 else: rows.append(f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + gated_txt(L_.shown.get(q.get("tk")) or {}, p, mid, q["tl"], c))
                 if (pn := pattern_note(L_, c, q, q.get("tk"))): rows.append("   ↳ " + pn)
+                if (pb := path5_txt(c, q.get("tk"), q, ((L_.shown.get(q.get("tk")) or {}).get("first") or {}).get("up", p >= 0.5))): rows.append("   ↳ " + pb)
                 if (sl := scalp_row(L_, R, c, q, q.get("tk"))): swb.append(sl)
                 if txt and (fn := flow_note(flow_of(L_, c, q.get("tk")), up)): rows.append(fn)
                 elif not txt: flow_of(L_, c, q.get("tk"))
@@ -2049,17 +2070,18 @@ def update9_c(L_, R, upd, b):
             lm = live_mid(q.get("tk"), mid); ev_ = note_call(sh, p, q["tl"], lm, q.get("dmid1", 0.0), bpx, setup_rate(R, c, p, lm, q, bpx)); f = sh.get("first")
             if CRYPTO:
                 if f: calls.append(f"{c} {'UP' if f['up'] else 'DOWN'}")
-                if ev_ == "new": newc.append(f"{c} {d} ≤{cents(bpx)}"); link = link or f"{WEB}/{K15[c].lower()}"; nch += 1
+                if ev_ == "new": newc.append(f"{c} {d}{'🐋' if whale_tag(L_, q.get('tk'), up) else ''} ≤{cents(bpx)}"); link = link or f"{WEB}/{K15[c].lower()}"; nch += 1
                 if ev_ in ("flip", "against"): nflip += 1
                 blk, scr = coin_block(L_, R, c, p, mid, q, ev_, sh); rows += blk; swl.append(scr); continue
             txt, kind = sel_row(c, ev_, sh, p, mid, q, L_)
             if f: calls.append(f"{c} {'UP' if f['up'] else 'DOWN'}")
             if ev_ == "new":
                 bp = buy_px(L_, q["tk"], up, q); txt += f"\n   ↳ 💵 ≤{cents(bp)}" + sell_plan(bp, q["tl"], q["t1"]) + spread_note(q) + tested(sh.get("setup"))
-                newc.append(f"{c} {d} ≤{cents(bp)}"); link = link or f"{WEB}/{K15[c].lower()}"
+                newc.append(f"{c} {d}{'🐋' if whale_tag(L_, q['tk'], up) else ''} ≤{cents(bp)}"); link = link or f"{WEB}/{K15[c].lower()}"
             if txt: rows.append(with_trend(txt, trend_txt(sh, p, mid))); nch += int(ev_ == "new"); nflip += int(kind == "warn")
             else: rows.append(f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + trend_txt(sh, p, mid) + gated_txt(sh, p, mid, q["tl"], c))
             if (pn := pattern_note(L_, c, q, q.get("tk"))): rows.append("   ↳ " + pn)
+            if (pb := path5_txt(c, q.get("tk"), q, (sh.get("first") or {}).get("up", p >= 0.5))): rows.append("   ↳ " + pb)
             if (sl := scalp_row(L_, R, c, q, q.get("tk"))): swl.append(sl)
             if go and not go0: rows.append(f"🟢 {c} now BET ≤ {cents(ask)}")
             continue
@@ -2212,12 +2234,12 @@ def final_c(L_, R, fin, b):
         if SELECT and CRYPTO:
             f = L_.shown[tk].get("first")
             if f: strong.append(f"{c} {'UP' if f['up'] else 'DOWN'}" + (" 🚨" if ev_ in ("flip", "against") else ""))
-            if ev_ == "new": newf.append(f"{c} {d} ≤{cents(bpx)}")
+            if ev_ == "new": newf.append(f"{c} {d}{'🐋' if whale_tag(L_, tk, up) else ''} ≤{cents(bpx)}")
             blk, scr = coin_block(L_, R, c, p, mid, q, ev_, L_.shown[tk]); rows += blk; swf.append(scr); continue
         if SELECT:
             txt, kind = sel_row(c, ev_, L_.shown[tk], p, mid, q, L_); f = L_.shown[tk].get("first")
             if ev_ == "new":
-                bp = buy_px(L_, tk, up, q); txt += f"\n   ↳ 💵 ≤{cents(bp)}" + sell_plan(bp, q["tl"], q["t1"]) + spread_note(q) + tested(L_.shown[tk].get("setup")); newf.append(f"{c} {d} ≤{cents(bp)}")
+                bp = buy_px(L_, tk, up, q); txt += f"\n   ↳ 💵 ≤{cents(bp)}" + sell_plan(bp, q["tl"], q["t1"]) + spread_note(q) + tested(L_.shown[tk].get("setup")); newf.append(f"{c} {d}{'🐋' if whale_tag(L_, tk, up) else ''} ≤{cents(bp)}")
             if f: strong.append(f"{c} {'UP' if f['up'] else 'DOWN'}" + (" 🚨" if kind == "warn" else ""))
             tr = trend_txt(L_.shown[tk], p, mid)
             rows.append(with_trend(txt, tr) if txt else f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + tr + gated_txt(L_.shown[tk], p, mid, q["tl"], c))
