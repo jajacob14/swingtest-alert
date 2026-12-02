@@ -331,7 +331,7 @@ def harvest():
     out = pd.concat([read_gz(f"{DATA}/c_whales.csv.gz")] + wh, ignore_index=True) if wh else read_gz(f"{DATA}/c_whales.csv.gz")
     if len(out): out.drop_duplicates(["t", "tk", "sd"]).to_csv(f"{DATA}/c_whales.csv.gz", index=False, compression="gzip")
     for p in glob.glob(f"{DATA}/*"):
-        if not os.path.basename(p).startswith(("k15_", "c_whales", "meta", "state", "live_preds", "spot_", "flow_log", "scalp_log", "ticks", "calls_log", "scalp_calls", "pat_log")): os.remove(p)
+        if not os.path.basename(p).startswith(("k15_", "c_whales", "meta", "state", "live_preds", "spot_", "flow_log", "scalp_log", "ticks", "calls_log", "scalp_calls", "pat_log", "bounce_log")): os.remove(p)
     print(f"HARVEST: {len(out)} commodity whale events kept · {n_marks} commodity snapshots seen", flush=True)
     return out
 
@@ -813,6 +813,7 @@ class Live:
         self.res_pend = st.get("res_pend", {})    # window close -> graded rows waiting to be sent together
         self.shown = st.get("shown", {})          # ticker -> exactly what the board showed (graded at settlement)
         self.scalps = st.get("scalps", [])        # scalp alerts: entry, best price traded since, outcome at the close
+        self.bnc = st.get("bnc", [])              # 🎯 deep-bounce picks (crypto): held to the close, graded at settlement
         self.pat = st.get("pat", [])              # ⏰ time-pattern picks: graded at settlement, tallied separately
         self.lw = st.get("lw", [])                # lean record per window: [t1, market, right] (right only if EVERY lean shown was right)
         self.scalpc = st.get("scalpc", [])        # 💸 scalp CALLS shown to the user (graded: did it pop +10¢ within 5 min)
@@ -930,7 +931,8 @@ class Live:
                     scalps=[x for x in self.scalps if x["t1"] > time.time() - 3 * 86400],
                     scalpc=[x for x in self.scalpc if x["t1"] > time.time() - 7 * 86400],
                     lw=[x for x in self.lw if x[0] > time.time() - 7 * 86400],
-                    pat=[x for x in self.pat if x["t1"] > time.time() - 7 * 86400])
+                    pat=[x for x in self.pat if x["t1"] > time.time() - 7 * 86400],
+                    bnc=[x for x in self.bnc if x["t1"] > time.time() - 7 * 86400])
 
 
 # ---------------- live: 15-min predictions ----------------
@@ -1223,7 +1225,7 @@ CALLS_HEAD = "━━ 📈 CALLS ━━"
 def scalp_first(sw):
     """Scalps lead every card: 💸 calls first, then ⚠️/⚡ watches, then ➖ reads; the calls section follows."""
     if not sw: return []
-    rank = lambda x: 0 if x.startswith("💸") else 1 if x.startswith(("⚠️", "⚡")) else 2
+    rank = lambda x: 0 if x.startswith(("🎯", "💸")) else 1 if x.startswith(("⚠️", "⚡")) else 2
     return [SCALP_HEAD] + sorted(sw, key=rank) + ["", CALLS_HEAD]
 
 
@@ -1236,6 +1238,8 @@ def scalp_title(sw):
 def scalp_row(L_, R, c, q, tk, final=False):
     """One scalp line per market on every card: a 💸 call, else (final card) the ⚠️ late-pop watch, else the spike read."""
     if not tk: return ""
+    if (b_ := next((x for x in getattr(L_, "bnc", []) if x["tk"] == tk), None)):
+        return f"🎯 {c} {'UP' if b_['up'] else 'DOWN'} bounce ≤{cents(b_['px'])} called {et(b_['t'], '%-I:%M:%S%p')} · hold to the close"
     if (sl := scalp_call(L_, R, c, q, tk)): return sl.replace("💸 SCALP ", "💸 ")
     if final and (lw := late_watch(c, q, tk)): return lw
     em, rest = spike_read(L_, R, c, q, tk).split(" ", 1)
@@ -1403,6 +1407,61 @@ def market_wl(L_):
     return out
 
 
+# ---------------- 🎯 deep bounce (research_bounce.py, 2026-12-02; crypto only) ----------------
+# The rare cheap side (3-15¢) the model rates in its top 1% to come back and WIN. On unseen days those won ~23% at ~15¢,
+# about +34% to +89% per $ held to the close (each test day positive); selling into +20/+30¢ bounces lost money, so the
+# play is: small fixed stake, hold to settlement, expect to lose the stake ~4 times in 5. Commodities tested negative.
+_BNC = load_json(f"{DIR}/bounce.json", {}) if CRYPTO else {}
+BNC_COINS = ("BTC", "ETH", "SOL", "XRP", "DOGE")   # tested coins only (NEAR, HYPE, BNB, ZEC have no test yet)
+
+
+def bounce_prob(c, tk, t1):
+    """(P(cheap side wins at the close), up?, ask, minutes left) from the live book; None if not a 3-15¢ setup."""
+    h = _BH.get(tk); now = time.time()
+    if not _BNC or not h or len(h) < 20 or now - h[-1][0] > 8 or not t1: return None
+    ts, yb, ya, qb, qa = h[-1]; up = ya <= 1 - yb; ask = ya if up else 1 - yb; tl = (t1 - ts) / 60
+    if not (0.03 <= ask <= 0.15) or not 1 <= tl <= 14: return None
+    side = [(x[0], (x[1] + x[2]) / 2 if up else 1 - (x[1] + x[2]) / 2) for x in h]; s0 = side[-1][1]
+    def back(sec):
+        j = next(((t, m) for t, m in side if t >= ts - sec), None)
+        return s0 - j[1] if j and j[0] < ts else 0.0
+    w5 = [m for t, m in side if t >= ts - 300]; w60 = [m for t, m in side if t >= ts - 60]
+    bsz, asz = (qb, qa) if up else (qa, qb); imb = (bsz - asz) / (bsz + asz + 1) if bsz is not None and asz is not None else 0.0
+    x = dict(ask=ask, tl=tl, spread=ya - yb, d10=back(10), d30=back(30), d60=back(60), d120=back(120), fall5=max(w5) - s0, rise5=s0 - min(w5),
+             churn=float(np.abs(np.diff(w60)).sum()) if len(w60) > 1 else 0.0, imb=imb)
+    z = np.clip((np.array([x[f] for f in _BNC["F"]], float) - np.array(_BNC["mu"])) / np.array(_BNC["sd"]), -6, 6)
+    return float(sig(_BNC["w"][0] + z @ np.array(_BNC["w"][1:]))), up, ask, tl
+
+
+def live_bounces(L_, now):
+    """Every loop: a market whose cheap side enters the model's top 1% gets one 🎯 push, immediately (once per window)."""
+    if not _BNC: return
+    out = []
+    for tk, sh in list(L_.shown.items()):
+        c, t1 = sh.get("c"), sh.get("t1", 0)
+        if not c or c not in BNC_COINS or now >= t1 - 60 or any(x["tk"] == tk for x in L_.bnc): continue
+        r = bounce_prob(c, tk, t1)
+        if not r or r[0] < _BNC["T"]: continue
+        p, up, ask, tl = r
+        L_.bnc.append(dict(t=now, c=c, tk=tk, up=up, px=round(ask, 2), p=round(p, 3), t1=t1))
+        out.append(f"🎯 {c} {'UP' if up else 'DOWN'} ≤{cents(ask)} · hold to the {et(t1)} close · pays $1 if it comes back ({1 / max(ask, .01):.0f}×)")
+    if out:
+        notify("🎯 BOUNCE " + ", ".join(o.split(" · ")[0][2:] for o in out), "\n".join(out) +
+               "\nRare deep-bounce setup (the model's top 1%). On unseen days these won ~1 in 4-5 at ~15¢ → about +30-90% per $ "
+               "held to the close — but you lose the stake most times, and long losing streaks will happen. Small fixed stake; "
+               "don't sell into small bounces (that lost money): hold to settlement.", 4)
+
+
+def bnc_txt(L_):
+    g = [x for x in getattr(L_, "bnc", []) if "won" in x]
+    if not g: return ""
+    t = [x for x in g if x["t1"] > _today()]; w7 = [x for x in g if x["t1"] > time.time() - 7 * 86400]
+    pl = lambda xs: sum(x["won"] - x["px"] - 0.07 * x["px"] * (1 - x["px"]) for x in xs) / max(sum(x["px"] for x in xs), 1e-9)
+    k, k7 = sum(x["won"] for x in t), sum(x["won"] for x in w7)
+    return ((f"🎯 Bounces today: {k}-{len(t) - k} ({pl(t):+.0%} per $)" if t else "🎯 Bounces today: none")
+            + (f" · 7d {k7}-{len(w7) - k7} ({pl(w7):+.0%} per $)" if len(w7) > len(t) else ""))
+
+
 def scalpc_txt(L_, since=None):
     """Scalp calls' own record (separate from ⭐ buys): today and the last 7 days."""
     s_ = [x for x in L_.scalpc if x["t"] > (since or _today()) and not x.get("open")]
@@ -1522,7 +1581,7 @@ LEGEND = ("Key: ⭐ buy · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/�
           + "🧪 412/600 won = last 2 weeks in this market: how often that side won from this price & time left (on ⭐/🔒: past calls with the same setup) · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
           + "🐋 = whale money this window is on the same side as the call · ↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
-          + "⏰ time pattern: this market/hour's side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~3 min (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
+          + ("🎯 bounce: rare cheap side (top 1%) that has come back to win ~1 in 4-5 — hold to the close, small stake · " if CRYPTO else "") + "⏰ time pattern: this market/hour's side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~3 min (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
           + ("send 'all' (9 markets) or 'core' (5 coins) to this topic to switch channel" if CRYPTO else "limit only = wide spread"))
 
 
@@ -1595,7 +1654,7 @@ def pat_txt(L_):
 def scoreboard(L_):
     """The report tallies, on every call sheet: calls, leans, scalps, per-market W/L."""
     _, line = wl_line(L_)
-    out = [x for x in [line, lean_line(L_), scalpc_txt(L_), pat_txt(L_)] + market_wl(L_) if x]
+    out = [x for x in [line, lean_line(L_), scalpc_txt(L_), bnc_txt(L_), pat_txt(L_)] + market_wl(L_) if x]
     return ["━━ 📊 Scorecard ━━"] + out if out else []
 
 
@@ -2050,6 +2109,7 @@ def results_c(L_, t1, rows, send=True):
               + (" · settled its way" if x.get("won") else "") for x in sw_]
         L += [f"💸 {x['c']} {'UP' if x['up'] else 'DOWN'} {cents(x['entry'])} → {cents(x['tgt'])} {'✅ popped' if x['hit'] else '❌ no pop'}"
               for x in L_.scalpc if not x.get("open") and int(round(x["t1"])) == int(t1)]
+        L += [f"🎯 {x['c']} {'UP' if x['up'] else 'DOWN'} {cents(x['px'])} bounce {'✅ WON $1' if x['won'] else '❌'}" for x in getattr(L_, "bnc", []) if "won" in x and int(round(x["t1"])) == int(t1)]
         L += [f"⏰ {x['c']} {'UP' if x['side'] else 'DOWN'} {cents(x['px'])} ({hr_txt(x['h'])} pattern) {'✅' if x['won'] else '❌'}" for x in L_.pat if "won" in x and int(round(x["t1"])) == int(t1)]
         tail = [line, lean_line(L_), scalpc_txt(L_), pat_txt(L_)] + market_wl(L_) + ["", LEGEND]
         if not send: return n, k, L, [x for x in tail if x and x != LEGEND]   # bundled push adds the key once, at the bottom
@@ -2291,7 +2351,7 @@ def live():
                     x.update(open=False, hit=int(x["best"] >= x["tgt"] - 1e-9)); fl = f"{DATA}/scalp_calls.csv.gz"; os.makedirs(DATA, exist_ok=True)
                     pd.DataFrame([{k_: v for k_, v in x.items() if k_ != "open"}]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
             vol_watch(L_, now)
-            live_scalps(L_, now)
+            live_scalps(L_, now); live_bounces(L_, now)
             for tk_, sh_ in L_.shown.items():   # best price each locked call's side was sellable at after the call (take-profit check)
                 f_ = sh_.get("first")
                 if f_ and f_.get("best") is not None and now < sh_.get("t1", 0):
@@ -2446,6 +2506,10 @@ def settle(L_):
         res = (get(f"/markets/{tk}").get("market") or {}).get("result")
         if res not in ("yes", "no"): continue
         up = res == "yes"
+        for x in getattr(L_, "bnc", []):
+            if x["tk"] == tk and "won" not in x:
+                x["won"] = int(x["up"] == up); fl = f"{DATA}/bounce_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
+                pd.DataFrame([x]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
         for x in L_.pat:
             if x["tk"] == tk and "won" not in x:
                 x["won"] = int((x["side"] == 1) == up); fl = f"{DATA}/pat_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
