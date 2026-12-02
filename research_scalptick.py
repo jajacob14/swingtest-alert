@@ -76,4 +76,11 @@ for H in HS:
             r_ = pl[s_].sum() / co[s_].sum()
             P(f"  call if ≥{thr:.0%}: {s_.sum():5,} ({s_.mean():.1%} of samples) · popped {yt[s_].mean():.1%} · P&L {r_:+.1%} per $")
             if best is None or r_ > best[0]: best = (r_, H, thr, int(s_.sum()), float(yt[s_].mean()))
+    # realistic fees for how the user trades: buy at the ask (taker fee 7%·p·(1-p), rounded once per order, so ~unrounded
+    # per contract at size), sell with a RESTING limit order at +10¢ (maker: no fee); if time runs out, sell at the bid (taker)
+    tf = lambda a: 0.07 * np.clip(a, .01, .99) * (1 - np.clip(a, .01, .99))
+    co2 = TE.ask + tf(TE.ask); pl2 = np.where(yt == 1, tg, TE[f"exit{H}"] - tf(TE[f"exit{H}"])) - co2
+    for thr in (0.0, 0.5, 0.6, 0.7):
+        s_ = p >= thr
+        if s_.sum() >= 50: P(f"  REALISTIC FEES · call if ≥{thr:.0%}: n {s_.sum():,} · popped {yt[s_].mean():.1%} · P&L {pl2[s_].sum() / co2[s_].sum():+.1%} per $")
 P(f"\nBEST {K.PROFILE}: hold {best[1]}s, call if ≥{best[2]:.0%}: n {best[3]} · popped {best[4]:.0%} · P&L {best[0]:+.1%} per $" if best else "\nBEST: none")
