@@ -103,5 +103,5 @@ for thr in (0.5, 0.55, 0.6, 0.65, 0.7):
         g_ = TE[s_].assign(p=pl_[s_]).sort_values("t").groupby("tk").head(1)   # one call per window, like the live bot
         k_ = g_.index; ok = TE.loc[k_, f"hit{H}"]
         P(f"  call if ≥{thr:.0%}: samples {s_.sum():,} · one-per-window calls {len(g_):,} ({len(g_) / TE.tk.nunique():.0%} of windows) · "
-          f"popped {ok.mean():.1%} · median wait {TE.loc[k_, f'ttp{H}'].median():.0f}s · P&L (limit sell) {pl2[TE.index.get_indexer(k_)].sum() / co2.loc[k_].sum():+.1%}")
+          f"popped {ok.mean():.1%} · median wait {TE.loc[k_, f'ttp{H}'].median():.0f}s · P&L (limit sell) {pd.Series(pl2, index=TE.index).loc[k_].sum() / co2.loc[k_].sum():+.1%}")
 P("SCALP_TICK " + json.dumps(dict(F=F, H=H, mu=[round(float(x), 6) for x in mu], sd=[round(float(x), 6) for x in sd], w=[round(float(x), 5) for x in w]), separators=(",", ":")))
