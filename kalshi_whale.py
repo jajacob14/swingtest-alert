@@ -1100,8 +1100,67 @@ def scalp_prob(R, c, q, up, ask, spread):
     return float(sig(_SCM["w"][0] + z @ np.array(_SCM["w"][1:])))
 
 
+# ---------------- 💸 tick scalp model (research_scalptick.py, 2026-12-02) ----------------
+# Same inputs the research used, from the live order book every 2-3 s: price, spread, book sizes, the side's moves over
+# the last 10/30/60/120 s, 60-s churn, time left (+ coin moves for crypto). Called the instant it reaches 70%, once per
+# market per window, with a 3-min hold: on unseen days those calls popped +10¢ ~63% (median wait ~25 s) — but scalps
+# still lost ~19% per $ on average even selling with a limit order, so they stay small and graded separately.
+_SCT = load_json(f"{DIR}/scalp_tick.json", {})
+
+
+def tick_prob(c, tk, t1):
+    """(pop chance within 3 min, up?, ask, minutes left) for the cheap side right now, from the live book; None if unknown."""
+    h = _BH.get(tk); now = time.time()
+    if not _SCT or not h or len(h) < 10 or now - h[-1][0] > 8 or not t1: return None
+    ts, yb, ya, qb, qa = h[-1]; up = ya <= 1 - yb; ask = ya if up else 1 - yb; tl = (t1 - ts) / 60
+    if not (0.03 <= ask <= 0.35) or not 1 <= tl <= 14: return None
+    s = 1 if up else -1; mids = [(x[0], (x[1] + x[2]) / 2) for x in h]; m0 = mids[-1][1]
+    def back(sec):
+        j = next(((t, m) for t, m in mids if t >= ts - sec), None)
+        return (m0 - j[1]) * s if j and j[0] < ts else 0.0
+    w60 = [m for t, m in mids if t >= ts - 60]; churn = float(np.abs(np.diff(w60)).sum()) if len(w60) > 1 else 0.0
+    bsz, asz = (qb, qa) if up else (qa, qb); imb = (bsz - asz) / (bsz + asz + 1) if bsz is not None and asz is not None else 0.0
+    sp = list(_SH.get(c) or [])
+    def sret(sec):
+        if not sp or now - sp[-1][0] > 10: return 0.0
+        j = next(((t, v) for t, v in sp if t >= ts - sec), None)
+        return float(math.log(sp[-1][1] / j[1]) * 1e4 * s) if j and j[0] < sp[-1][0] and j[1] > 0 else 0.0
+    x = dict(ask=ask, tl=tl, spread=ya - yb, d10=back(10), d30=back(30), d60=back(60), d120=back(120), churn=churn, imb=imb,
+             s10=sret(10), s30=sret(30), s60=sret(60))
+    z = np.clip((np.array([x[f] for f in _SCT["F"]], float) - np.array(_SCT["mu"])) / np.array(_SCT["sd"]), -6, 6)
+    return float(sig(_SCT["w"][0] + z @ np.array(_SCT["w"][1:]))), up, ask, tl
+
+
+def tick_scalp(L_, c, tk, t1):
+    """Make the 💸 call if the tick model is at/over its bar and this market has none this window; returns the line or ''."""
+    if not _SCT or any(x["tk"] == tk for x in L_.scalpc): return ""
+    r = tick_prob(c, tk, t1)
+    if not r or r[0] < _SCT.get("T", 0.70): return ""
+    p, up, ask, tl = r; now = time.time(); until = min(now + _SCT.get("H", 180), t1 - 15); tg = round(min(ask + 0.10, 0.99), 2)
+    L_.scalpc.append(dict(t=now, c=c, tk=tk, up=up, entry=round(ask, 2), tgt=tg, p=round(p, 3), t1=t1, until=until, best=round(ask, 2), open=True, m="tick"))
+    return f"💸 SCALP {c} {'UP' if up else 'DOWN'} ≤{cents(ask)} → sell {cents(tg)} by {et(until, '%-I:%M:%S%p')} (~{p:.0%} pop)"
+
+
+def live_scalps(L_, now):
+    """Every loop (seconds): any market whose cheap side just reached the bar gets its 💸 call pushed immediately."""
+    if not _SCT: return
+    lines = [ln for tk, sh in list(L_.shown.items()) if sh.get("c") and now < sh.get("t1", 0) - 60
+             for ln in [tick_scalp(L_, sh["c"], tk, sh["t1"])] if ln]
+    if lines:
+        short = [ln.replace("💸 SCALP ", "").split(" → ")[0] for ln in lines]
+        notify("💸 SCALP NOW " + ", ".join(short), "\n".join(ln.replace("💸 SCALP ", "💸 ") for ln in lines) +
+               "\nBuy, then set a LIMIT sell at the target right away; if it hasn't filled by the time shown, sell at the bid.\n"
+               "Tested: calls like this popped ~63% within 3 min (median ~25 s), but scalps still lose on average (~-19% per $): small size.", 4)
+
+
 def scalp_call(L_, R, c, q, tk):  # noqa
     """Flag a scalp (once per coin per window) when the cheap side's spike odds are high; returns the push line or ''."""
+    if _SCT:
+        x = next((x for x in L_.scalpc if x["tk"] == tk), None)
+        if x: return (f"💸 SCALP {c} {'UP' if x['up'] else 'DOWN'} ≤{cents(x['entry'])} → sell {cents(x['tgt'])} by "
+                      f"{et(x['until'], '%-I:%M:%S%p')}" + (" · ✅ popped" if x.get("hit") else " · ❌ no pop" if x.get("open") is False else " · open")
+                      + f" (called {et(x['t'], '%-I:%M:%S%p')})")
+        return tick_scalp(L_, c, tk, q.get("t1"))
     if not _SCM or q["tl"] < SCALP_TLMIN_C or any(x["tk"] == tk for x in L_.scalpc): return ""
     yb, ya = live_book(tk) or (q["bid"], q["ask"]); up = ya <= 1 - yb; ask = ya if up else 1 - yb
     if not (0.03 <= ask <= 0.35): return ""
@@ -1189,6 +1248,11 @@ def spike_read(L_, R, c, q, tk):
     base = next(v for t_, v in SPIKE_BASE if q["tl"] >= t_)
     if ask > 0.35: return f"➖ no cheap side to scalp (both sides {cents(min(ya, 1 - yb))}-{cents(max(ya, 1 - yb))})"
     if ask < 0.03: return "➖ no scalp: already decided (cheap side under 3¢)"
+    tp = tick_prob(c, tk, q.get("t1")) if _SCT else None
+    if tp:
+        d = "UP" if tp[1] else "DOWN"; bar = _SCT.get("T", 0.70)
+        return (f"⚠️ spike {d} building: {tp[0]:.0%} pop chance in 3 min (calls at {bar:.0%})" if tp[0] >= bar - 0.10 else
+                f"➖ no spike expected: {tp[0]:.0%} pop chance in 3 min (calls at {bar:.0%})")
     p = scalp_prob(R, c, q, up, ask, ya - yb)
     if p is None: return "➖ spike read: waiting for data"
     d = "UP" if up else "DOWN"
@@ -1441,7 +1505,7 @@ LEGEND = ("Key: ⭐ buy · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/�
           + "🧪 412/600 won = last 2 weeks in this market: how often that side won from this price & time left (on ⭐/🔒: past calls with the same setup) · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
           + "↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
-          + "⏰ time pattern: this market/hour's side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ soon — buy, set the sell, out by the time shown (graded separately) · "
+          + "⏰ time pattern: this market/hour's side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~3 min (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
           + ("send 'all' (9 markets) or 'core' (5 coins) to this topic to switch channel" if CRYPTO else "limit only = wide spread"))
 
 
@@ -1783,6 +1847,7 @@ def scalp_txt(L_):
 
 # ---------------- live feeds: Kalshi order book every ~2 s + Coinbase spot stream (both public, no account) ----------------
 _BOOK, _LSPOT, _CUR, _TICKS = {}, {}, {}, []   # tk -> (ts, yes bid, yes ask, bid qty, ask qty) · coin -> (ts, px) · coin -> ticker
+_BH, _SH = {}, {}   # tk -> recent book snapshots (2-3 s apart, ~5 min) · coin -> recent coin prices (1/s, ~6 min): the tick scalp model's inputs
 BOOK_EVERY = E("KW_BOOK_S", 2.0 if CRYPTO else 3.0)
 
 
@@ -1811,6 +1876,7 @@ def book_loop():
                 b = parse_book(r.json()) if r.status_code == 200 else None
                 if b and b[0] is not None and b[1] is not None:
                     now = time.time(); _BOOK[tk] = (now, *b)
+                    _BH.setdefault(tk, deque(maxlen=150)).append((now, b[0], b[1], b[2], b[3]))
                     sp = _LSPOT.get(c); _TICKS.append((round(now, 1), c, tk, b[0], b[1], int(b[2]), int(b[3]),   # commodities too:
                                                        sp[1] if sp and now - sp[0] < 10 else None))  # second-level late-pop research
             except Exception as e: print("book:", tk, e, flush=True); time.sleep(1)
@@ -1827,7 +1893,10 @@ def spot_stream():
             ws.send(json.dumps({"type": "subscribe", "product_ids": list(rev), "channels": ["ticker"]}))
             while True:
                 m = json.loads(ws.recv())
-                if m.get("type") == "ticker" and m.get("product_id") in rev: _LSPOT[rev[m["product_id"]]] = (time.time(), float(m["price"]))
+                if m.get("type") == "ticker" and m.get("product_id") in rev:
+                    cc, nw = rev[m["product_id"]], time.time(); _LSPOT[cc] = (nw, float(m["price"]))
+                    h_ = _SH.setdefault(cc, deque(maxlen=400))
+                    if not h_ or nw - h_[-1][0] >= 1: h_.append((nw, float(m["price"])))
         except Exception as e: print("spot stream:", e, flush=True); time.sleep(5)
 
 
@@ -2198,6 +2267,7 @@ def live():
                     x.update(open=False, hit=int(x["best"] >= x["tgt"] - 1e-9)); fl = f"{DATA}/scalp_calls.csv.gz"; os.makedirs(DATA, exist_ok=True)
                     pd.DataFrame([{k_: v for k_, v in x.items() if k_ != "open"}]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
             vol_watch(L_, now)
+            live_scalps(L_, now)
             for tk_, sh_ in L_.shown.items():   # best price each locked call's side was sellable at after the call (take-profit check)
                 f_ = sh_.get("first")
                 if f_ and f_.get("best") is not None and now < sh_.get("t1", 0):
