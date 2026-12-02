@@ -1375,13 +1375,13 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
     up = p >= 0.5; d = "UP" if up else "DOWN"; f = sh.get("first"); tk = q["tk"]; sub = []
     if ev_ == "new":
         bp = buy_px(L_, tk, up, q); st = sh.get("setup")
-        line = f"⭐ {c} · BUY {d} ≤{cents(bp)} {arrow(q, up)}" + tested(st)
+        line = f"⭐ {c} · BUY {d} ≤{cents(bp)} {arrow(q, up)}" + tested(st) + whale_tag(L_, tk, up)
         sub.append(sell_plan(bp, q["tl"], q["t1"]).replace(" → ", "", 1) + spread_note(q))
     elif f and ev_ in ("flip", "against"):
         fd = "UP" if f["up"] else "DOWN"; line = f"🚨 {c} · flipped {d} — sell your {fd}" + gated_txt({}, p, mid, q["tl"], c)
     elif f:
         fd = "UP" if f["up"] else "DOWN"; fs = p if f["up"] else 1 - p
-        line = f"🔒 {c} · {fd} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + tested(f.get("setup"))
+        line = f"🔒 {c} · {fd} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + tested(f.get("setup")) + whale_tag(L_, tk, f["up"])
     else:
         line = f"🚫 {c} · don't buy · {'↓DOWN' if not up else '↑UP'} {arrow(q, up)}" + gated_txt(sh, p, mid, q["tl"], c)
     yb, ya = live_book(tk) or (q["bid"], q["ask"])
@@ -1458,6 +1458,12 @@ def holiday_banner():
     return f"🎄 Holiday hours ({w['why']}): futures closed or closing early — no new ⭐ calls or ⏰ picks until {w['end']} ET" if w else ""
 
 
+def live_mid(tk, mid):
+    """The order book's mid if it's fresh (≤6 s), else the minute snapshot: calls are decided on the price you'd actually see."""
+    b = live_book(tk) if tk else None
+    return (b[0] + b[1]) / 2 if b else mid
+
+
 def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
     """Lock the window's first call once it is ≥85% now AND a minute ago (same side, model agrees). After that the call
     never changes: a later lean the other way is a warning, logged as a switch, never graded."""
@@ -1491,20 +1497,31 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
 REV_T = E("KW_REV_T", 0.80)   # only call out a reversal when the other side is this sure (Kalshi's price is calibrated: it wins ~85%)
 
 
-def sel_row(c, ev_, sh, p, mid, q):
+WHALE_AGREE = ALERT_WHALE / 2   # net whale money this window on the call's side that counts as "agrees"
+
+
+def whale_tag(L_, tk, up):
+    """' · 🐋 $12,400 agrees' when whale money in THIS window (net, by side) is on the call's side."""
+    if L_ is None or not tk: return ""
+    d = ((getattr(L_, "meta", None) and L_.meta.get(tk)) or {}).get("dir", 0)
+    net = sum(w[2] * w[1] for w in (getattr(L_, "recent", {}) or {}).get(tk, [])) * d * (1 if up else -1)
+    return f" · 🐋 {money(net)} agrees" if d and net >= WHALE_AGREE else ""
+
+
+def sel_row(c, ev_, sh, p, mid, q, L_=None):
     """One short decision line per coin -> (text or None, kind: call / warn / none)."""
     up = p >= 0.5; d = "UP" if up else "DOWN"; f = sh.get("first")
-    if ev_ == "new": return f"⭐ {c} · BUY {d} {arrow(q, up)}", "call"
+    if ev_ == "new": return f"⭐ {c} · BUY {d} {arrow(q, up)}" + whale_tag(L_, q.get("tk"), up), "call"
     if not f: return None, "none"
     fd = "UP" if f["up"] else "DOWN"; fs = p if f["up"] else 1 - p
     if ev_ in ("flip", "against"): return f"🚨 {c} · flipped {d} — sell your {fd}" + gated_txt({}, p, mid, q.get("tl"), c), "warn"
-    return f"🔒 {c} · {fd} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + tested(f.get("setup")), "call"
+    return f"🔒 {c} · {fd} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + tested(f.get("setup")) + whale_tag(L_, q.get("tk"), f["up"]), "call"
 
 
 LEGEND = ("Key: ⭐ buy · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/↓DOWN = where the market leans) · ↳ = details for the line above · 💵 max price · 💰 take-profit · "
           + "🧪 412/600 won = last 2 weeks in this market: how often that side won from this price & time left (on ⭐/🔒: past calls with the same setup) · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
-          + "↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
+          + "🐋 = whale money this window is on the same side as the call · ↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
           + "⏰ time pattern: this market/hour's side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~3 min (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
           + ("send 'all' (9 markets) or 'core' (5 coins) to this topic to switch channel" if CRYPTO else "limit only = wide spread"))
 
@@ -1715,7 +1732,7 @@ def board_c(L_, R, preds, b, closed=(), res=None):
         up = p >= 0.5; ps = p if up else 1 - p; ask = q["ask"] if up else 1 - q["bid"]; e = ps - ask - fee(min(max(ask, 0.01), 0.99))
         go = e >= EDGE and 0.03 < ask <= KMAX; d = "UP" if up else "DOWN"; kp = mid if up else 1 - mid
         if q.get("tk"): L_.shown[q["tk"]] = dict(c=c, t1=q["t1"], p=round(p, 4), mid=round(mid, 4), go=bool(go), ask=round(ask, 3), left=round(q["tl"]), v=3)
-        ev0 = (note_call(L_.shown[q["tk"]], p, q["tl"], mid, q.get("dmid1", 0.0), buy_px(L_, q["tk"], up, q),
+        ev0 = (note_call(L_.shown[q["tk"]], p, q["tl"], live_mid(q.get("tk"), mid), q.get("dmid1", 0.0), buy_px(L_, q["tk"], up, q),
                          setup_rate(R, c, p, mid, q, buy_px(L_, q["tk"], up, q))) if q.get("tk") else None)
         dot = last_dot(L_, c); early |= q["tl"] > 12.5
         if go:
@@ -1727,7 +1744,7 @@ def board_c(L_, R, preds, b, closed=(), res=None):
                 if ev0 == "new" or sh_.get("first"): strong.append(f"{c} {d}")
                 blk, scr = coin_block(L_, R, c, p, mid, q, ev0, sh_); rows += blk; swb.append(scr); flow_of(L_, c, q.get("tk")); continue
             if SELECT:
-                txt, kind = sel_row(c, ev0, L_.shown[q["tk"]], p, mid, q) if q.get("tk") else (None, "none")
+                txt, kind = sel_row(c, ev0, L_.shown[q["tk"]], p, mid, q, L_) if q.get("tk") else (None, "none")
                 if kind == "call": strong.append(f"{c} {d}")
                 if ev0 == "new":
                     bp = buy_px(L_, q["tk"], up, q)
@@ -1848,7 +1865,7 @@ def scalp_txt(L_):
 # ---------------- live feeds: Kalshi order book every ~2 s + Coinbase spot stream (both public, no account) ----------------
 _BOOK, _LSPOT, _CUR, _TICKS = {}, {}, {}, []   # tk -> (ts, yes bid, yes ask, bid qty, ask qty) · coin -> (ts, px) · coin -> ticker
 _BH, _SH = {}, {}   # tk -> recent book snapshots (2-3 s apart, ~5 min) · coin -> recent coin prices (1/s, ~6 min): the tick scalp model's inputs
-BOOK_EVERY = E("KW_BOOK_S", 2.0 if CRYPTO else 3.0)
+BOOK_EVERY = E("KW_BOOK_S", 2.0)
 
 
 def parse_book(j):
@@ -1863,24 +1880,31 @@ def parse_book(j):
     return yb[0], (round(1 - nb[0], 4) if nb[0] is not None else None), yb[1], nb[1]
 
 
+def book_one(c, tk):
+    """One market's order book (top 3 levels) → live book, scalp-model buffer and the tick log."""
+    try:
+        with _LOCK:
+            w = 1 / RPS - (time.time() - _LAST[0])
+            if w > 0: time.sleep(w)
+            _LAST[0] = time.time()
+        r = requests.get(f"{API}/markets/{tk}/orderbook", params={"depth": 3}, timeout=5)
+        b = parse_book(r.json()) if r.status_code == 200 else None
+        if b and b[0] is not None and b[1] is not None:
+            now = time.time(); _BOOK[tk] = (now, *b)
+            _BH.setdefault(tk, deque(maxlen=150)).append((now, b[0], b[1], b[2], b[3]))
+            sp = _LSPOT.get(c); _TICKS.append((round(now, 1), c, tk, b[0], b[1], int(b[2]), int(b[3]),   # commodities too:
+                                               sp[1] if sp and now - sp[0] < 10 else None))  # second-level late-pop research
+    except Exception as e: print("book:", tk, e, flush=True)
+
+
 def book_loop():
-    while True:
-        t0 = time.time()
-        for c, tk in list(_CUR.items()):
-            try:
-                with _LOCK:
-                    w = 1 / RPS - (time.time() - _LAST[0])
-                    if w > 0: time.sleep(w)
-                    _LAST[0] = time.time()
-                r = requests.get(f"{API}/markets/{tk}/orderbook", params={"depth": 3}, timeout=5)
-                b = parse_book(r.json()) if r.status_code == 200 else None
-                if b and b[0] is not None and b[1] is not None:
-                    now = time.time(); _BOOK[tk] = (now, *b)
-                    _BH.setdefault(tk, deque(maxlen=150)).append((now, b[0], b[1], b[2], b[3]))
-                    sp = _LSPOT.get(c); _TICKS.append((round(now, 1), c, tk, b[0], b[1], int(b[2]), int(b[3]),   # commodities too:
-                                                       sp[1] if sp and now - sp[0] < 10 else None))  # second-level late-pop research
-            except Exception as e: print("book:", tk, e, flush=True); time.sleep(1)
-        time.sleep(max(0.2, BOOK_EVERY - (time.time() - t0)))
+    """Every market's order book fetched together (in parallel, still under the request-rate limit) every BOOK_EVERY s,
+    so all cards, scalps and swing alerts compare the same moment across markets."""
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        while True:
+            t0 = time.time()
+            list(ex.map(lambda ct: book_one(*ct), list(_CUR.items())))
+            time.sleep(max(0.2, BOOK_EVERY - (time.time() - t0)))
 
 
 def spot_stream():
@@ -1945,13 +1969,13 @@ def update9_c(L_, R, upd, b):
         L_.shown[q["tk"]].update(p9=round(p, 4), mid9=round(mid, 4), go9=bool(go), ask9=round(ask, 3))
         if SELECT:
             sh = L_.shown[q["tk"]]; bpx = buy_px(L_, q["tk"], up, q)
-            ev_ = note_call(sh, p, q["tl"], mid, q.get("dmid1", 0.0), bpx, setup_rate(R, c, p, mid, q, bpx)); f = sh.get("first")
+            lm = live_mid(q.get("tk"), mid); ev_ = note_call(sh, p, q["tl"], lm, q.get("dmid1", 0.0), bpx, setup_rate(R, c, p, lm, q, bpx)); f = sh.get("first")
             if CRYPTO:
                 if f: calls.append(f"{c} {'UP' if f['up'] else 'DOWN'}")
                 if ev_ == "new": newc.append(f"{c} {d} ≤{cents(bpx)}"); link = link or f"{WEB}/{K15[c].lower()}"; nch += 1
                 if ev_ in ("flip", "against"): nflip += 1
                 blk, scr = coin_block(L_, R, c, p, mid, q, ev_, sh); rows += blk; swl.append(scr); continue
-            txt, kind = sel_row(c, ev_, sh, p, mid, q)
+            txt, kind = sel_row(c, ev_, sh, p, mid, q, L_)
             if f: calls.append(f"{c} {'UP' if f['up'] else 'DOWN'}")
             if ev_ == "new":
                 bp = buy_px(L_, q["tk"], up, q); txt += f"\n   ↳ 💵 ≤{cents(bp)}" + sell_plan(bp, q["tl"], q["t1"]) + spread_note(q) + tested(sh.get("setup"))
@@ -2104,7 +2128,7 @@ def final_c(L_, R, fin, b):
         p, mid, q, flow = fin[c]; tk = q.get("tk"); sh = L_.shown.get(tk)
         if not sh or not on("board_update", c): continue
         up = p >= 0.5; d = "UP" if up else "DOWN"; ps = p if up else 1 - p; kp = mid if up else 1 - mid
-        L_.shown[tk].update(p5=round(p, 4), mid5=round(mid, 4)); bpx = buy_px(L_, tk, up, q); ev_ = note_call(L_.shown[tk], p, q["tl"], mid, q.get("dmid1", 0.0), bpx, setup_rate(R, c, p, mid, q, bpx)); f = L_.shown[tk].get("first")
+        L_.shown[tk].update(p5=round(p, 4), mid5=round(mid, 4)); bpx = buy_px(L_, tk, up, q); lm = live_mid(tk, mid); ev_ = note_call(L_.shown[tk], p, q["tl"], lm, q.get("dmid1", 0.0), bpx, setup_rate(R, c, p, lm, q, bpx)); f = L_.shown[tk].get("first")
         if ps >= STRONG and TIERS and not SELECT: strong.append(f"{c} {d} {ps:.0%}")
         ch = " · ⚡ changed from board" if (sh["p"] >= 0.5) != up else ""
         if SELECT and CRYPTO:
@@ -2113,7 +2137,7 @@ def final_c(L_, R, fin, b):
             if ev_ == "new": newf.append(f"{c} {d} ≤{cents(bpx)}")
             blk, scr = coin_block(L_, R, c, p, mid, q, ev_, L_.shown[tk]); rows += blk; swf.append(scr); continue
         if SELECT:
-            txt, kind = sel_row(c, ev_, L_.shown[tk], p, mid, q); f = L_.shown[tk].get("first")
+            txt, kind = sel_row(c, ev_, L_.shown[tk], p, mid, q, L_); f = L_.shown[tk].get("first")
             if ev_ == "new":
                 bp = buy_px(L_, tk, up, q); txt += f"\n   ↳ 💵 ≤{cents(bp)}" + sell_plan(bp, q["tl"], q["t1"]) + spread_note(q) + tested(L_.shown[tk].get("setup")); newf.append(f"{c} {d} ≤{cents(bp)}")
             if f: strong.append(f"{c} {'UP' if f['up'] else 'DOWN'}" + (" 🚨" if kind == "warn" else ""))
