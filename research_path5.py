@@ -23,13 +23,14 @@ def table(X):
     t = {}
     for k, x in X.groupby("key"):
         if len(x) < 150: continue
-        t[k] = dict(n=int(len(x)), q=[round(float(v), 3) for v in np.quantile(x.m5, [.25, .5, .75])],
-                    hi75=round(float(np.quantile(x.hi5, .75)), 3), lo25=round(float(np.quantile(x.lo5, .25)), 3), up=round(float(x.up.mean()), 3))
+        t[k] = dict(n=int(len(x)), q=[round(float(v), 3) for v in np.quantile(x.m5 - x.mid, [.25, .5, .75])],   # MOVES from the current price
+                    hi75=round(float(np.quantile(x.hi5 - x.mid, .75)), 3), lo25=round(float(np.quantile(x.lo5 - x.mid, .25)), 3), up=round(float(x.up.mean()), 3))
     return t
 T = table(TR)
 TE = TE[TE.key.isin(T)].copy()
-TE["q25"] = TE.key.map(lambda k: T[k]["q"][0]); TE["q75"] = TE.key.map(lambda k: T[k]["q"][2]); TE["med"] = TE.key.map(lambda k: T[k]["q"][1])
-TE["h75"] = TE.key.map(lambda k: T[k]["hi75"]); TE["l25"] = TE.key.map(lambda k: T[k]["lo25"]); TE["pu"] = TE.key.map(lambda k: T[k]["up"])
+cl_ = lambda v: v.clip(0, 1)
+TE["q25"] = cl_(TE.mid + TE.key.map(lambda k: T[k]["q"][0])); TE["q75"] = cl_(TE.mid + TE.key.map(lambda k: T[k]["q"][2])); TE["med"] = cl_(TE.mid + TE.key.map(lambda k: T[k]["q"][1]))
+TE["h75"] = cl_(TE.mid + TE.key.map(lambda k: T[k]["hi75"])); TE["l25"] = cl_(TE.mid + TE.key.map(lambda k: T[k]["lo25"])); TE["pu"] = TE.key.map(lambda k: T[k]["up"])
 inside = ((TE.m5 >= TE.q25) & (TE.m5 <= TE.q75)).mean()
 P(f"\n== check on unseen days ({len(TE):,} minutes) ==")
 P(f"  price 5 min later inside the stated 25-75% range: {inside:.1%} (should be ~50%)")
