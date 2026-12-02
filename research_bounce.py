@@ -74,3 +74,21 @@ for tgt in (20, 30):
         out[(tgt, q)] = (pnl(g_, tgt), len(g_), float(thr))
 best = max(out.items(), key=lambda kv: kv[1][0]) if out else None
 if best: P(f"\nBEST {K.PROFILE}: model +{best[0][0]}¢, top {100 - best[0][1] * 100:.0f}% → P&L {best[1][0]:+.1%} on {best[1][1]} picks (p ≥ {best[1][2]:.0%})")
+
+# portable model for the live bot: logistic on P(cheap side WINS at the close), with and without the strike distance
+for FF, nm in ((F, "all features"), ([f for f in F if f != "zd"], "no strike distance")):
+    mu, sd = TR[FF].mean().to_numpy(), TR[FF].std().replace(0, 1).to_numpy()
+    Z = lambda D_: np.clip((D_[FF].to_numpy(float) - mu) / sd, -6, 6)
+    w = np.zeros(len(FF) + 1); Xt = np.column_stack([np.ones(len(TR)), Z(TR)]); y = TR.won.to_numpy()
+    for _ in range(30):
+        p_ = 1 / (1 + np.exp(-Xt @ w)); Wt = p_ * (1 - p_) + 1e-9
+        w -= np.linalg.solve((Xt * Wt[:, None]).T @ Xt + 1.0 * np.eye(len(w)), Xt.T @ (p_ - y))
+    pt = 1 / (1 + np.exp(-np.column_stack([np.ones(len(TE)), Z(TE)]) @ w)); TE_ = TE.assign(p=pt)
+    P(f"\n== portable logistic, P(wins at close), {nm}: AUC {roc_auc_score(TE.won, pt):.3f} ==")
+    for q in (0.90, 0.95, 0.98, 0.99):
+        thr = np.quantile(pt, q); g_ = TE_[TE_.p >= thr].sort_values("t").groupby("tk").head(1)
+        if len(g_) < 15: continue
+        P(f"  top {100 - q * 100:.0f}% (p ≥ {thr:.1%}): {len(g_)} picks (~{len(g_) / max(len(set(TE.day)), 1):.0f}/day) · paid {g_.ask.mean() * 100:.0f}¢ · "
+          f"won {g_.won.mean():.0%} · hold P&L {pnl(g_, 0):+.0%} · by day: " + ", ".join(f"{d_}: {pnl(x_, 0):+.0%} (n {len(x_)})" for d_, x_ in g_.groupby("day")))
+    P(f"BOUNCE_MODEL[{nm}] " + json.dumps(dict(F=FF, mu=[round(float(x), 6) for x in mu], sd=[round(float(x), 6) for x in sd], w=[round(float(x), 5) for x in w],
+                                               q98=round(float(np.quantile(pt, .98)), 4), q99=round(float(np.quantile(pt, .99)), 4)), separators=(",", ":")))
