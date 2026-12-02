@@ -1,23 +1,25 @@
 name: overwatch
 # 🛡 Every 20 min: report failures (with the error), restart a bot whose run died, flag silent bots and upcoming
-# holiday hours. Never edits code. You control it: "overwatch pause|resume|status" on any bot topic, or overwatch.json.
+# holiday hours. Never edits code. GitHub skips most timed starts, so each run checks every 20 min for ~5.5 h and then
+# starts the next run itself; the timed start below is only a fallback. You control it: "overwatch pause|resume|status" on any bot topic, or overwatch.json.
 on:
   schedule:
-    - cron: "4,24,44 * * * *"
+    - cron: "4 */3 * * *"
   workflow_dispatch:
 permissions: {actions: write, contents: read}
 concurrency: {group: overwatch, cancel-in-progress: false}
 jobs:
   watch:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 345
     steps:
       - uses: actions/checkout@v4
       - name: restore overwatch memory (what it already told you)
         uses: actions/cache/restore@v4
         with: {path: ow_state.json, key: "ow-${{ github.run_id }}", restore-keys: "ow-"}
       - run: pip install -q requests
-      - run: python overwatch.py
+      - name: check every 20 min for ~5.5 h
+        run: for i in $(seq 1 16); do timeout 480 python overwatch.py || echo "overwatch pass $i failed"; if [ $i -lt 16 ]; then sleep 1200; fi; done
         env:
           GH_TOKEN: ${{ github.token }}
           R: ${{ github.repository }}
@@ -28,3 +30,9 @@ jobs:
         if: always()
         uses: actions/cache/save@v4
         with: {path: ow_state.json, key: "ow-${{ github.run_id }}"}
+      - name: start the next overwatch run
+        if: ${{ !cancelled() }}   # cancel a run yourself and the loop stops (the 3-hourly fallback can still start it)
+        run: gh workflow run overwatch --repo "$R" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}

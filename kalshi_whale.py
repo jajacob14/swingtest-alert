@@ -331,7 +331,7 @@ def harvest():
     out = pd.concat([read_gz(f"{DATA}/c_whales.csv.gz")] + wh, ignore_index=True) if wh else read_gz(f"{DATA}/c_whales.csv.gz")
     if len(out): out.drop_duplicates(["t", "tk", "sd"]).to_csv(f"{DATA}/c_whales.csv.gz", index=False, compression="gzip")
     for p in glob.glob(f"{DATA}/*"):
-        if not os.path.basename(p).startswith(("k15_", "c_whales", "meta", "state", "live_preds", "spot_", "flow_log", "scalp_log", "ticks", "calls_log", "scalp_calls", "pat_log", "bounce_log")): os.remove(p)
+        if not os.path.basename(p).startswith(("k15_", "c_whales", "meta", "state", "live_preds", "spot_", "flow_log", "scalp_log", "ticks", "calls_log", "scalp_calls", "pat_log", "bounce_log", "p5_log", "path5_live")): os.remove(p)
     print(f"HARVEST: {len(out)} commodity whale events kept · {n_marks} commodity snapshots seen", flush=True)
     return out
 
@@ -1137,11 +1137,14 @@ def tick_prob(c, tk, t1):
 def tick_scalp(L_, c, tk, t1):
     """Make the 💸 call if the tick model is at/over its bar and this market has none this window; returns the line or ''."""
     if not _SCT or any(x["tk"] == tk for x in L_.scalpc): return ""
+    ll = (_LL.get("scalp") or {}).get(c) or {}
+    if ll.get("off"): return ""                                           # 🧠 this market's scalps kept failing this week
     r = tick_prob(c, tk, t1)
-    if not r or r[0] < _SCT.get("T", 0.70): return ""
+    if not r or r[0] < _SCT.get("T", 0.70) + ll.get("bump", 0.0): return ""
     p, up, ask, tl = r; now = time.time(); until = min(now + _SCT.get("H", 180), t1 - 15); tg = round(min(ask + 0.10, 0.99), 2)
     L_.scalpc.append(dict(t=now, c=c, tk=tk, up=up, entry=round(ask, 2), tgt=tg, p=round(p, 3), t1=t1, until=until, best=round(ask, 2), open=True, m="tick"))
-    return f"💸 SCALP {c} {'UP' if up else 'DOWN'} ≤{cents(ask)} → sell {cents(tg)} by {et(until, '%-I:%M:%S%p')} (~{p:.0%} pop)"
+    ps = float(np.clip(p + ll.get("adj", 0.0), 0.05, 0.95))                # shown chance corrected by the live record
+    return f"💸 SCALP {c} {'UP' if up else 'DOWN'} ≤{cents(ask)} → sell {cents(tg)} by {et(until, '%-I:%M:%S%p')} (~{ps:.0%} pop{' 🧠' if ll.get('adj') else ''})"
 
 
 def live_scalps(L_, now):
@@ -1303,7 +1306,117 @@ def tested(st, why=""):
     days, shrunk toward the average so thin setups can't look perfect). Calibrated: said 90% → won 92%, said 93% → won 98% live."""
     if not st or len(st) < 4 or st[3] is None: return ""
     if not st[1]: return f" · never tested{why}"
-    return f" · {col(st[0], SETUP_GATE, SETUP_GATE)}{st[0]:.0%} to hit · 🧪 {st[3]}/{st[1]}{why}"
+    r = st[4] if len(st) > 4 and st[4] is not None else st[0]          # [4] = after the 🧠 live correction
+    return f" · {col(r, SETUP_GATE, SETUP_GATE)}{r:.0%} to hit · 🧪 {st[3]}/{st[1]}{' 🧠' if r != st[0] else ''}{why}"
+
+
+_LL = {"t": 0, "calls": {}, "scalp": {}, "pat": {}, "pcal": {}}
+LL_DAYS, LL_PAUSE_DAYS = 21, 7
+
+
+def read_scalp_calls():
+    """scalp_calls.csv.gz, tolerant of the rows written 2026-12-01/02 with an extra 'm' field."""
+    import csv, gzip
+    rows = []
+    try:
+        with gzip.open(f"{DATA}/scalp_calls.csv.gz", "rt") as fh:
+            for r in csv.reader(fh):
+                if not r or r[0] == "t": continue
+                if len(r) == 12: r = r[:10] + r[11:]
+                if len(r) == 11: rows.append(r)
+    except Exception: pass
+    d = pd.DataFrame(rows, columns=list(SCALP_LOG_COLS))
+    for k in ("t", "p", "hit"): d[k] = pd.to_numeric(d[k], errors="coerce")
+    return d.dropna(subset=["t", "hit", "p"])
+
+
+def _wl(won): return f"{int(won.sum())}-{int(len(won) - won.sum())}"
+
+
+def live_learn(force=False):
+    """🧠 Like oilalerts: every call, scalp, ⏰ pick and lean is graded when its window settles, and the results feed
+    straight back (re-read at most every 5 min, after each settle):
+      ⭐ calls per market — stated % corrected by the live record; bar raised when live falls short of what was said
+         (lowered a little when it beats it); new calls paused for a market losing money on its last 7 days of calls.
+      💸 scalps per market — same: stricter bar when pops come in under the stated chance, paused if they keep failing.
+      ⏰ patterns — muted when a pattern's live record turns negative.
+      leans — per market, how much of the model's move away from Kalshi's price is kept (cut when it hurts live)."""
+    now = time.time()
+    if not force and now - _LL["t"] < 300: return
+    _LL["t"] = now; since, since7 = now - LL_DAYS * 86400, now - LL_PAUSE_DAYS * 86400
+    try:
+        c = read_gz(f"{DATA}/calls_log.csv.gz", ["t1", "c", "won", "ps", "px", "setup"])
+        for k in ("t1", "won", "ps", "px", "setup"): c[k] = pd.to_numeric(c[k], errors="coerce")
+        c = c.dropna(subset=["t1", "won"]).drop_duplicates(["t1", "c"]); c = c[c.t1 >= since]; out = {}
+        for m, g in c.groupby("c"):
+            n = len(g); rate = float(g.won.mean()); ex = float(g.setup.fillna(g.ps).clip(0.5, 0.995).mean()); gap = rate - ex
+            r7 = g[g.t1 >= since7]; paid = r7.px.fillna(r7.ps)
+            bump = 0.0 if n < 8 else float(np.clip(-0.5 * gap, -0.02 if n >= 15 else 0.0, 0.06))
+            out[m] = dict(n=n, rec=_wl(g.won), rate=rate, exp=ex, adj=gap * n / (n + 10), bump=bump, r7=_wl(r7.won),
+                          off=bool(len(r7) >= 10 and r7.won.mean() < paid.mean() - 0.08))
+        _LL["calls"] = out
+    except Exception as e: print("live_learn calls:", e, flush=True)
+    try:
+        d = read_scalp_calls(); d = d[d.t >= now - 14 * 86400]; out = {}
+        for m, g in d.groupby("c"):
+            n = len(g); hit = float(g.hit.mean()); pm = float(g.p.mean()); g7 = g[g.t >= since7]
+            out[m] = dict(n=n, rec=_wl(g.hit), hit=hit, p=pm, adj=(hit - pm) * n / (n + 15),
+                          bump=float(np.clip(-0.5 * (hit - pm), 0, 0.10)) if n >= 15 else 0.0,
+                          off=bool(len(g7) >= 10 and g7.hit.mean() < 0.35))
+        _LL["scalp"] = out
+    except Exception as e: print("live_learn scalps:", e, flush=True)
+    try:
+        d = read_gz(f"{DATA}/pat_log.csv.gz", ["t1", "c", "h", "won"])
+        for k in ("t1", "h", "won"): d[k] = pd.to_numeric(d[k], errors="coerce")
+        d = d.dropna(subset=["t1", "h", "won"]); d = d[d.t1 >= now - 30 * 86400]
+        _LL["pat"] = {f"{m}|{int(h)}": dict(n=len(g), rec=_wl(g.won), off=bool(len(g) >= 8 and g.won.mean() < 0.45))
+                      for (m, h), g in d.groupby(["c", "h"])}
+    except Exception as e: print("live_learn patterns:", e, flush=True)
+    try:   # leans: up ~ σ(a + logit(Kalshi) + b·(logit(model) − logit(Kalshi))), pulled toward a=0, b=1 (trust the model as built)
+        d = read_gz(f"{DATA}/live_preds.csv.gz", ["t", "c", "p", "mid", "up"])
+        for k in ("t", "p", "mid", "up"): d[k] = pd.to_numeric(d[k], errors="coerce")
+        d = d.dropna(subset=["t", "p", "mid", "up"]); d = d[d.t >= since]; out = {}
+        for m, g in d.groupby("c"):
+            if len(g) < 150: continue
+            off, x, y = logit(g.mid.to_numpy()), logit(g.p.to_numpy()) - logit(g.mid.to_numpy()), g.up.to_numpy(float)
+            w = np.array([0.0, 1.0]); X = np.c_[np.ones(len(g)), x]; lam = 20.0
+            for _ in range(25):
+                pr = sig(off + X @ w); H = (X * (pr * (1 - pr))[:, None]).T @ X + lam * np.eye(2)
+                w -= np.linalg.solve(H, X.T @ (pr - y) + lam * (w - np.array([0.0, 1.0])))
+            bm, bk = float(np.mean((g.p - y) ** 2)), float(np.mean((g.mid - y) ** 2))
+            out[m] = dict(a=float(np.clip(w[0], -0.5, 0.5)), b=float(np.clip(w[1], 0.0, 1.5)), n=len(g), bm=round(bm, 4), bk=round(bk, 4))
+        _LL["pcal"] = out
+    except Exception as e: print("live_learn leans:", e, flush=True)
+
+
+def live_cal(c, p, mid):
+    """The lean after the live correction for this market (unchanged until it has 150 graded check-ins)."""
+    k = (_LL.get("pcal") or {}).get(c)
+    if not k: return p
+    lm = float(logit(mid)); return float(sig(k["a"] + lm + k["b"] * (float(logit(p)) - lm)))
+
+
+def learn_txt():
+    """🧠 one or two lines on the scorecard: what the live record changed."""
+    out = []
+    C = _LL.get("calls") or {}
+    if C:
+        n = sum(v["n"] for v in C.values()); w = sum(round(v["rate"] * v["n"]) for v in C.values()); ex = sum(v["exp"] * v["n"] for v in C.values()) / max(n, 1)
+        tags = [f"⏸ {m} paused ({v['r7']} this week)" for m, v in C.items() if v["off"]]
+        tags += [f"stricter on {m}" for m, v in C.items() if not v["off"] and v["bump"] >= 0.02]
+        out.append(f"🧠 ⭐ live {w}-{n - w} ({w / max(n, 1):.0%}) vs {ex:.0%} said, {LL_DAYS}d" + (" · " + " · ".join(tags[:4]) if tags else " · on track"))
+    S = _LL.get("scalp") or {}
+    if S:
+        n = sum(v["n"] for v in S.values()); h = sum(v["hit"] * v["n"] for v in S.values()) / max(n, 1); pm = sum(v["p"] * v["n"] for v in S.values()) / max(n, 1)
+        tags = [f"⏸ {m}" for m, v in S.items() if v["off"]] + [f"stricter {m}" for m, v in S.items() if not v["off"] and v["bump"] >= 0.03]
+        out.append(f"🧠 💸 popped {h:.0%} vs {pm:.0%} said (n {n})" + (" · " + " · ".join(tags[:4]) if tags else ""))
+    if _P5S.get("inside") is not None:
+        s_ = _P5S["s"]; adj = "" if 0.93 <= s_ <= 1.07 else f" → ranges {'widened' if s_ > 1 else 'narrowed'} ×{s_:.2f}"
+        out.append(f"🧠 🔮 ranges held {_P5S['inside']:.0%} (aim 50%) · spike level hit {_P5S['reach']:.0%} · dip {_P5S['dip']:.0%} (aim 25%) · n {_P5S['n']}{adj}")
+    P = _LL.get("pcal") or {}
+    cut = [m for m, v in P.items() if v["b"] < 0.7]
+    if cut: out.append("🧠 leans trimmed toward Kalshi's price on " + ", ".join(cut[:5]) + " (model's extra read hurt live)")
+    return out
 
 
 _LEAN = {"T": None, "t": 0, "busy": False}
@@ -1329,6 +1442,8 @@ def lean_build():
         _LEAN.update(T={k: [int(r["sum"]), int(r["size"])] for k, r in g.iterrows()}, t=time.time())
         try: _LEAN["W"] = whale_edge_build(D)
         except Exception as e: print("whale_edge_build:", e, flush=True)
+        try: p5_build()
+        except Exception as e: print("p5_build:", e, flush=True)
         print(f"lean record: {len(_LEAN['T'])} cells from {C.ticker.nunique()} windows", flush=True)
     except Exception as e: print("lean_build:", e, flush=True); _LEAN["t"] = time.time()
     finally: _LEAN["busy"] = False
@@ -1385,7 +1500,7 @@ def hold_txt(c, f, mid, tl):
 
 def gated_txt(sh, p, mid=None, tl=None, c=None):
     """Don't-buy line's 🧪: the setup's record if it tested under the bar, else how often this lean (price, time left) won."""
-    if sh.get("gated") and max(p, 1 - p) >= CALL_T and not sh.get("first"): return tested(sh.get("gated"), ", under the bar")
+    if sh.get("gated") and max(p, 1 - p) >= CALL_T and not sh.get("first"): return tested(sh.get("gated"), sh.get("gated_why", ", under the bar"))
     m = mid if mid is not None else p; px = m if p >= 0.5 else 1 - m; r = lean_rec(c or sh.get("c"), tl, px)
     if not r or r[1] < 20: return ""
     pe = (r[0] + 20 * px) / (r[1] + 20)   # tested record for this market/time/price, nudged toward the price when thin
@@ -1562,13 +1677,18 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
     if px is not None and px > CALL_MAXP: return None
     if SELECT and tl < CALL_MINLEFT: return None                           # too late to buy and take profit
     if sr is not None and max(p, 1 - p) >= CALL_T and max(m, 1 - m) >= CALL_T:
-        sh["setup"] = [round(sr[0], 3), sr[1], sr[2], sr[3] if len(sr) > 3 else None]
-        if sr[0] < SETUP_GATE: sh["gated"] = sh["setup"]; return None       # setup backtests under the gate: don't send
+        ll = (_LL.get("calls") or {}).get(sh.get("c")) or {}
+        ra = float(np.clip(sr[0] + ll.get("adj", 0.0), 0.5, 0.995)) if ll else sr[0]     # 🧠 corrected by this market's live calls
+        sh["setup"] = [round(sr[0], 3), sr[1], sr[2], sr[3] if len(sr) > 3 else None, round(ra, 3)]
+        if ll.get("off"):
+            sh["gated"], sh["gated_why"] = sh["setup"], f", 🧠 {sh.get('c')} paused: its calls lost money this week ({ll['r7']})"; return None
+        if ra < SETUP_GATE + ll.get("bump", 0.0):                         # setup under the (live-adjusted) bar: don't send
+            sh["gated"], sh["gated_why"] = sh["setup"], ", under the bar" + (" (🧠 raised: live calls fell short)" if ll.get("bump", 0) > 0 else ""); return None
     if (max(p, 1 - p) >= CALL_T and max(m, 1 - m) >= CALL_T and (m >= 0.5) == bool(up)
             and (not CALL_STABLE or (max(pm, 1 - pm) >= CALL_T and (pm >= 0.5) == bool(up)))):
         sh["first"] = dict(up=bool(up), ps=round(max(p, 1 - p), 3), tl=round(tl), setup=sh.get("setup"), t=time.time(),
                            px=round(px, 3) if px is not None else None, best=round(px, 3) if px is not None else None)
-        sh.pop("gated", None); return "new"
+        sh.pop("gated", None); sh.pop("gated_why", None); return "new"
     return None
 
 
@@ -1578,24 +1698,106 @@ REV_T = E("KW_REV_T", 0.80)   # only call out a reversal when the other side is 
 WHALE_AGREE = ALERT_WHALE / 2   # net whale money this window on the call's side that counts as "agrees"
 
 
-_P5 = load_json(f"{DIR}/path5.json", {})
+_P5 = load_json(f"{DIR}/path5.json", {})   # research_path5.py: 5-min moves by price, minutes left, calm/wild
+_P5Q, _P5G = {}, []   # forecasts waiting to be graded (ticker -> list) · recently graded forecasts
+_P5S = {"s": 1.0, "n": 0, "inside": None, "reach": None, "dip": None, "t": 0, "loaded": False}
+P5_COLS = ("t", "c", "tk", "key", "m", "q25", "q50", "q75", "hi", "lo", "m5", "h5", "l5")   # p5_log.csv.gz layout (never change)
+
+
+def p5_core(c, tk, q):
+    """The 🔮 table's numbers for this market right now, in UP-price terms (before the live width correction)."""
+    if not _P5 or not tk or q.get("tl", 0) < 5.5: return None
+    b = live_book(tk); m = (b[0] + b[1]) / 2 if b else (q["bid"] + q["ask"]) / 2
+    if not 0.08 <= m <= 0.92: return None                      # nearly decided: nothing useful to forecast
+    wild = churn3(tk) >= (_P5.get("wild") or {}).get(c, 9)
+    key = f"{'10-15' if q['tl'] >= 10 else '5-10'}|{min(int(m * 10), 9)}|{'wild' if wild else 'calm'}"
+    r = (_P5.get("t") or {}).get(key)
+    if not r: return None
+    return dict(key=key, m=m, q25=m + r["q"][0], q50=m + r["q"][1], q75=m + r["q"][2], hi=m + r["hi75"], lo=m + r["lo25"])
 
 
 def path5_txt(c, tk, q, up):
-    """'🔮 next 5 min: DOWN 45¢ → usually 32-58¢ · 1 in 4 reaches 66¢ · 1 in 4 dips to 24¢' for the side you'd hold.
-    From ~3 months of windows (price now, minutes left, calm/wild); checked on a month of unseen days: the range held the
-    5-min price ~48-50% of the time and 'reaches'/'dips' happened ~25-27% of the time (research_path5.py)."""
-    if not _P5 or not tk or q.get("tl", 0) < 5.5: return ""
-    b = live_book(tk); m = (b[0] + b[1]) / 2 if b else (q["bid"] + q["ask"]) / 2
-    if not 0.08 <= m <= 0.92: return ""                      # nearly decided: nothing useful to forecast
-    wild = churn3(tk) >= (_P5.get("wild") or {}).get(c, 9)
-    r = _P5["t"].get(f"{'10-15' if q['tl'] >= 10 else '5-10'}|{min(int(m * 10), 9)}|{'wild' if wild else 'calm'}")
-    if not r: return ""
-    cl = lambda v: min(max(v, 0.01), 0.99)
-    q25, q50, q75 = (cl(m + x) for x in r["q"]); hi, lo = cl(m + r["hi75"]), cl(m + r["lo25"])
+    """🔮 where this side's price is likely to be in 5 minutes, how high it may spike and how low it may dip.
+    Calibrated on unseen days; every forecast is graded 5 minutes later and the range width self-corrects (🧠)."""
+    x = p5_core(c, tk, q)
+    if not x: return ""
+    s_, m = _P5S["s"], x["m"]; cl = lambda v: min(max(v, 0.01), 0.99)
+    q25, q75 = cl(x["q50"] - s_ * (x["q50"] - x["q25"])), cl(x["q50"] + s_ * (x["q75"] - x["q50"]))
+    hi, lo = cl(m + s_ * (x["hi"] - m)), cl(m + s_ * (x["lo"] - m))
     now, a, b_, reach, dip = (m, q25, q75, hi, lo) if up else (1 - m, 1 - q75, 1 - q25, 1 - lo, 1 - hi)
     return (f"🔮 next 5 min: {'UP' if up else 'DOWN'} {cents(now)} → usually {cents(a)}–{cents(b_)} · 1 in 4 reaches {cents(reach)}"
             f" · 1 in 4 dips to {cents(dip)}")
+
+
+def p5_note(c, tk, q, now):
+    """Every minute of every window (shown or not): store the 🔮 forecast so it can be graded 5 minutes later."""
+    x = p5_core(c, tk, q)
+    if not x: return
+    mn = int(now // 60); lst = _P5Q.setdefault(tk, [])
+    if not lst or lst[-1]["mn"] != mn: lst.append(dict(x, mn=mn, c=c, tk=tk, t=round(now)))
+
+
+def p5_stats():
+    """From the last 600 graded forecasts: how often the range held / the spike and dip levels were reached, and the
+    width multiplier that makes the range hold half the time (median miss ÷ half-range; 1.0 = table already right)."""
+    G = _P5G[-600:]; _P5S["n"] = len(G)
+    if len(G) < 60: return
+    half = np.maximum((np.array([g["q75"] for g in G]) - np.array([g["q25"] for g in G])) / 2, 0.01)
+    miss = np.abs(np.array([g["m5"] for g in G]) - np.array([g["q50"] for g in G]))
+    _P5S.update(s=float(np.clip(np.median(miss / half), 0.6, 1.8)),
+                inside=float(np.mean([g["q25"] <= g["m5"] <= g["q75"] for g in G])),
+                reach=float(np.mean([g["h5"] >= g["hi"] for g in G])), dip=float(np.mean([g["l5"] <= g["lo"] for g in G])))
+
+
+def p5_grade(now):
+    """Grade forecasts whose 5 minutes are up against the prices that actually traded (per-minute mids)."""
+    if not _P5S["loaded"]:
+        _P5S["loaded"] = True; d = read_gz(f"{DATA}/p5_log.csv.gz", list(P5_COLS))
+        if len(d):
+            for k in P5_COLS:
+                if k not in ("c", "tk", "key"): d[k] = pd.to_numeric(d[k], errors="coerce")
+            d = d.dropna(subset=["m5", "q25", "q50", "q75", "hi", "lo"]).tail(600)
+            _P5G.extend(d.to_dict("records")); p5_stats()
+    cur, rows = int(now // 60), []
+    for tk, lst in list(_P5Q.items()):
+        for x in [x for x in lst if cur >= x["mn"] + 6]:
+            lst.remove(x); h = dict(_MM.get(tk) or []); v = [h.get(x["mn"] + k) for k in range(1, 6)]
+            if v[-1] is None or sum(z is not None for z in v) < 4: continue      # market wasn't watched those minutes
+            v = [z for z in v if z is not None]
+            rows.append({k: (round(x[k], 4) if isinstance(x[k], float) else x[k]) for k in P5_COLS[:10]} | dict(m5=round(v[-1], 4), h5=round(max(v), 4), l5=round(min(v), 4)))
+        if not lst and cur > max([0] + [x["mn"] for x in lst]) + 20: _P5Q.pop(tk, None)
+    if rows:
+        _P5G.extend(rows); del _P5G[:-1200]; p5_stats(); fl = f"{DATA}/p5_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
+        pd.DataFrame(rows, columns=list(P5_COLS)).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
+
+
+def p5_build():
+    """Rebuild the 🔮 table from the bot's own stored windows (newest data included), every 6 h with the lean record.
+    Same method as research_path5.py; only replaces the table when it has enough cases."""
+    kd = pd.concat([kcols(load_k(m)) for m in COMMS], ignore_index=True)
+    if not len(kd): return
+    for k in ("up", "mid", "tl", "dmid1"): kd[k] = pd.to_numeric(kd[k], errors="coerce")
+    kd = kd.dropna(subset=["up", "mid", "tl"]).sort_values(["ticker", "ts"])
+    kd = kd[(kd.tl >= 0.5) & (kd.tl <= 14.6)].copy(); kd["mkt"] = kd.ticker.map(comm_of)
+    g = kd.groupby("ticker"); a = kd.dmid1.abs().fillna(0)
+    kd["churn3"] = a + a.groupby(kd.ticker).shift(1).fillna(0) + a.groupby(kd.ticker).shift(2).fillna(0)
+    thr = {k: round(float(v), 4) for k, v in kd.groupby("mkt").churn3.quantile(0.75).items()}
+    fut = pd.concat([g.mid.shift(-k) for k in range(1, 6)], axis=1)
+    kd["m5"], kd["hi5"], kd["lo5"] = fut.iloc[:, -1], fut.max(axis=1), fut.min(axis=1)
+    D = kd[(kd.tl >= 5.5)].dropna(subset=["m5", "hi5"])
+    key = np.where(D.tl >= 10, "10-15", "5-10") + "|" + (D.mid * 10).clip(0, 9.999).astype(int).astype(str) + "|" + np.where(D.churn3 >= D.mkt.map(thr), "wild", "calm")
+    t = {}
+    for k, x in D.groupby(key):
+        if len(x) < 150: continue
+        t[k] = dict(n=int(len(x)), q=[round(float(v), 3) for v in np.quantile(x.m5 - x.mid, [.25, .5, .75])],
+                    hi75=round(float(np.quantile(x.hi5 - x.mid, .75)), 3), lo25=round(float(np.quantile(x.lo5 - x.mid, .25)), 3), up=round(float(x.up.mean()), 3))
+    if len(t) >= max(10, 0.7 * len((_P5 or {}).get("t") or {})):
+        new = dict(t=t, wild=thr, made=datetime.fromtimestamp(time.time(), ET).strftime("%Y-%m-%d %H:%M"), n=int(len(D)))
+        _P5.update(new); save_json(f"{DATA}/path5_live.json", new)
+        print(f"🔮 table rebuilt: {len(t)} cells from {len(D):,} window-minutes", flush=True)
+
+
+_P5.update(load_json(f"{DATA}/path5_live.json", {}) or {})   # the bot's own newest rebuild, when there is one
 
 
 def whale_tag(L_, tk, up):
@@ -1674,6 +1876,8 @@ def pattern_note(L_, c, q, tk):
     wkday = datetime.fromtimestamp(q["t1"] - 900, ET).weekday() < 5
     pt = next((x for x in PATTERNS if c in x["m"] and x["h"] == h and (wkday or not x.get("wd"))), None)
     if not pt: return ""
+    lp = (_LL.get("pat") or {}).get(f"{c}|{h}") or {}
+    if lp.get("off"): return f"⏰ {c} at {hr_txt(h)} ET: 🧠 muted, live record {lp['rec']} (no ⏰ pick)"
     yb, ya = live_book(tk) or (q["bid"], q["ask"]); sd = pt.get("side", "DOWN"); dpx = ya if sd == "UP" else 1 - yb
     txt = f"⏰ {c} at {hr_txt(h)} ET{' (weekdays)' if pt.get('wd') else ''}: {sd} won {pt['w']} at ~{pt['px']}¢ in both test halves ({pt['n']:,} windows, {pt['roi']} after fees)"
     if dpx > PAT_MAXPX: return txt + f" · {sd} already {cents(dpx)}: edge gone, skip"
@@ -1693,7 +1897,7 @@ def pat_txt(L_):
 def scoreboard(L_):
     """The report tallies, on every call sheet: calls, leans, scalps, per-market W/L."""
     _, line = wl_line(L_)
-    out = [x for x in [line, lean_line(L_), scalpc_txt(L_), bnc_txt(L_), pat_txt(L_)] + market_wl(L_) if x]
+    out = [x for x in [line, lean_line(L_), scalpc_txt(L_), bnc_txt(L_), pat_txt(L_)] + market_wl(L_) + learn_txt() if x]
     return ["━━ 📊 Scorecard ━━"] + out if out else []
 
 
@@ -1789,6 +1993,8 @@ def late_watch(c, q, tk):
 
 def vol_watch(L_, now):
     """Open ⭐ calls in a wild market: one push per call per situation, with hold / sell / take-profit backed by history."""
+    try: p5_grade(now)
+    except Exception as e: print("p5_grade:", e, flush=True)
     for tk, sh in L_.shown.items():
         f = sh.get("first"); bk = live_book(tk)
         if not bk: continue
@@ -2426,6 +2632,7 @@ def live():
                 S = L_.snaps.setdefault(tk, {"c": c, "t1": q["t1"], "cp": {}})
                 for b in CK:
                     if tl <= b and str(b) not in S["cp"] and tl > b - 2.5: S["cp"][str(b)] = [round(p, 4), round(mid, 4)]
+                p5_note(c, tk, q, now); p = live_cal(c, p, mid)   # 🧠 graded raw; shown corrected
                 lw = low_live(R, c)
                 if lw: q["low"] = lw
                 if (lw and lw["ok"] and (R.get("low") or {}).get("proven", {}).get(c) and on("low_spikes", c)
@@ -2597,6 +2804,7 @@ def settle(L_):
     if log:
         os.makedirs(DATA, exist_ok=True); p = f"{DATA}/live_preds.csv.gz"
         pd.DataFrame(log).to_csv(p, mode="ab", index=False, header=not os.path.exists(p), compression="gzip")
+    live_learn()
 
 
 def wl_txt(L_, c=None, since=None):
