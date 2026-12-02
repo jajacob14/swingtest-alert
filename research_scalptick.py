@@ -84,3 +84,24 @@ for H in HS:
         s_ = p >= thr
         if s_.sum() >= 50: P(f"  REALISTIC FEES · call if ≥{thr:.0%}: n {s_.sum():,} · popped {yt[s_].mean():.1%} · P&L {pl2[s_].sum() / co2[s_].sum():+.1%} per $")
 P(f"\nBEST {K.PROFILE}: hold {best[1]}s, call if ≥{best[2]:.0%}: n {best[3]} · popped {best[4]:.0%} · P&L {best[0]:+.1%} per $" if best else "\nBEST: none")
+
+# portable model for the live bot (logistic on the same tick features, 3-min hold): weights + how its top picks did
+H = 180; y, yt = TR[f"hit{H}"].to_numpy(), TE[f"hit{H}"].to_numpy()
+mu, sd = TR[F].mean().to_numpy(), TR[F].std().replace(0, 1).to_numpy()
+Z = lambda D_: np.clip((D_[F].to_numpy(float) - mu) / sd, -6, 6)
+w = np.zeros(len(F) + 1); Xt = np.column_stack([np.ones(len(TR)), Z(TR)])
+for _ in range(30):
+    p_ = 1 / (1 + np.exp(-Xt @ w)); Wt = p_ * (1 - p_) + 1e-9
+    w -= np.linalg.solve((Xt * Wt[:, None]).T @ Xt + 1.0 * np.eye(len(w)), Xt.T @ (p_ - y))
+pl_ = 1 / (1 + np.exp(-np.column_stack([np.ones(len(TE)), Z(TE)]) @ w))
+P(f"\n== portable logistic, hold {H}s: AUC {roc_auc_score(yt, pl_):.3f} ==")
+tf = lambda a: 0.07 * np.clip(a, .01, .99) * (1 - np.clip(a, .01, .99))
+co2 = TE.ask + tf(TE.ask); tg = (TE.ask + .10).clip(upper=.99); pl2 = np.where(yt == 1, tg, TE[f"exit{H}"] - tf(TE[f"exit{H}"])) - co2
+for thr in (0.5, 0.55, 0.6, 0.65, 0.7):
+    s_ = pl_ >= thr
+    if s_.sum() >= 30:
+        g_ = TE[s_].assign(p=pl_[s_]).sort_values("t").groupby("tk").head(1)   # one call per window, like the live bot
+        k_ = g_.index; ok = TE.loc[k_, f"hit{H}"]
+        P(f"  call if ≥{thr:.0%}: samples {s_.sum():,} · one-per-window calls {len(g_):,} ({len(g_) / TE.tk.nunique():.0%} of windows) · "
+          f"popped {ok.mean():.1%} · median wait {TE.loc[k_, f'ttp{H}'].median():.0f}s · P&L (limit sell) {pl2[TE.index.get_indexer(k_)].sum() / co2.loc[k_].sum():+.1%}")
+P("SCALP_TICK " + json.dumps(dict(F=F, H=H, mu=[round(float(x), 6) for x in mu], sd=[round(float(x), 6) for x in sd], w=[round(float(x), 5) for x in w]), separators=(",", ":")))
