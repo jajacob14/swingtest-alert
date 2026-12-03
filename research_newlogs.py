@@ -18,6 +18,12 @@ for nm, lo in (("24h", now - 86400), ("all", 0)):
     if len(x):
         co = x.px + fee(x.px); pl = (x.won - co).sum()
         P(f"  {nm}: {wl(x.won)} ({x.won.mean():.1%}) · paid {x.px.mean() * 100:.1f}¢ · P&L {pl * 100:+.0f}¢ per contract set (per $ {pl / co.sum():+.1%})")
+Zl = num(K.read_gz(f"{K.DATA}/lock_log_zone.csv.gz", ["t", "tk", "zb", "n"])).drop_duplicates("tk")
+if len(L) and len(Zl):
+    J = L.merge(Zl[["tk", "zb"]], on="tk", how="inner")
+    for v, nm in ((1, "📍 zone-guarded"), (0, "no zone")):
+        x = J[J.zb == v]
+        if len(x): P(f"  {nm}: {wl(x.won)} ({x.won.mean():.1%}) · paid {x.px.mean() * 100:.1f}¢ · P&L {(x.won - x.px - fee(x.px)).sum() * 100:+.0f}¢")
 if len(L): P("  by coin: " + ", ".join(f"{c} {wl(g.won)} P&L {(g.won - g.px - fee(g.px)).sum() * 100:+.0f}¢" for c, g in L.groupby("c")))
 
 N = num(K.read_gz(f"{K.DATA}/penny_log.csv.gz", list(K.PENNY_COLS))).dropna(subset=["best"])

@@ -1591,8 +1591,9 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
     The scalp read is returned separately for its own section."""
     up = p >= 0.5; d = "UP" if up else "DOWN"; f = sh.get("first"); tk = q["tk"]; sub = []
     lk = next((x for x in getattr(L_, "locks", []) if x["tk"] == tk), None)
-    lk_txt = (f"🔐 LOCK {'UP' if lk['up'] else 'DOWN'}{whale_tag(L_, tk, lk['up'])} ≤{cents(lk['px'])} {arrow(q, lk['up'])} · "
-              f"{LOCK_REC['w'] / LOCK_REC['n']:.0%} to hit · 🧪 {LOCK_REC['w']}/{LOCK_REC['n']}") if lk else ""
+    lk_txt = (f"🔐 LOCK {'UP' if lk['up'] else 'DOWN'}{whale_tag(L_, tk, lk['up'])} ≤{cents(lk['px'])} {arrow(q, lk['up'])} · " +
+              (f"{ZONE_REC['zw'] / ZONE_REC['zn']:.0%} to hit · 📍 zone-guarded · 🧪 {ZONE_REC['zw']}/{ZONE_REC['zn']}" if lk.get("zb") else
+               f"{ZONE_REC['nw'] / ZONE_REC['nn']:.0%} to hit · no zone guard (weaker) · 🧪 {ZONE_REC['nw']}/{ZONE_REC['nn']}")) if lk else ""
     lk_sub = f"hold to the close · {c} was {lk['z']:.1f} moves past the strike with {lk['tl']:.0f} min left · a loss costs ~25-30 wins" if lk else ""
     if ev_ == "new":
         bp = buy_px(L_, tk, up, q); st = sh.get("setup")
@@ -1611,6 +1612,9 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
     yb, ya = live_book(tk) or (q["bid"], q["ask"])
     if (pn := pattern_note(L_, c, q, tk)): sub.append(pn)
     if (pb := path5_txt(c, tk, q, f["up"] if f else up)): sub.append(pb)
+    try:
+        if CRYPTO and (zt := zone_txt(c, q, lk["up"] if lk else f["up"] if f else up, time.time())): sub.append(zt)
+    except Exception as e: print("zone_txt:", e, flush=True)
     sl = scalp_call(L_, R, c, q, tk)
     em, rest = spike_read(L_, R, c, q, tk).split(" ", 1)
     scalp = sl.replace("💸 SCALP ", "💸 ") if sl else f"{em} {c} · {rest}"
@@ -1681,6 +1685,64 @@ LOCK_COLS = ("t", "c", "tk", "up", "px", "z", "tl", "t1", "won")   # lock_log.cs
 _LQ = {}   # coin -> latest minute quote for its open window (strike, coin volatility, close time)
 
 
+# 📍 zones — research_zones.py (2026-12-03; crypto 101 days, crypto9 68 days, both halves agree). Swing lows (demand)
+# and swing highs (supply) of the coin's own minute price over the last 6 h: the lowest/highest price within ±15 min,
+# only known 15 min later. A zone "guards" the leader when it sits between the price and the strike (UP: a demand level
+# above the strike, under the price; DOWN: a supply level under the strike, above the price) — the price has to break
+# through it to flip. The 🔐 rule (≥2.5 moves past the strike, 3-8 min left) split by it:
+#   crypto  guarded 235/239 won (lost 1 in 60) · not guarded 296/310 (lost 1 in 22, about break-even after fees)
+#   crypto9 guarded 187/189 (1 in 95)           · not guarded 206/214 (1 in 27)
+# Leaders 60-95¢ in general: guarded wins 2-4 pts more than unguarded, but still not more than the price after fees.
+# Confirmed earlier (8-15 min left) was NOT reliable: it flipped sign between the halves.
+ZONE_H, ZONE_W = 6 * 3600, 15
+ZONE_REC = {"crypto9": dict(zw=187, zn=189, nw=206, nn=214)}.get(PROFILE, dict(zw=235, zn=239, nw=296, nn=310))
+_ZN = {}
+
+
+def zones(c, now):
+    """(demand levels, supply levels) for coin c over the last 6 h, refreshed every 2 min."""
+    z = _ZN.get(c)
+    if z and now - z[0] < 120: return z[1], z[2]
+    lows, highs = [], []
+    try:
+        d = ensure_spot(c, now - ZONE_H - 1800, now)
+        if len(d) > 60:
+            s = pd.Series(pd.to_numeric(d.px, errors="coerce").to_numpy(float), index=d.ts.astype(int).to_numpy())
+            s = s[~s.index.duplicated()].sort_index(); s = s.reindex(np.arange(s.index.min(), s.index.max() + 60, 60)).interpolate(limit=5)
+            W = 2 * ZONE_W + 1; lo_ = s.rolling(W, center=True, min_periods=W).min(); hi_ = s.rolling(W, center=True, min_periods=W).max()
+            rec = s.index >= now - ZONE_H - ZONE_W * 60
+            lows = sorted(set(s[(s == lo_) & rec].dropna().tolist())); highs = sorted(set(s[(s == hi_) & rec].dropna().tolist()))
+    except Exception as e: print("zones:", e, flush=True)
+    _ZN[c] = (now, lows, highs); return lows, highs
+
+
+def spot_now(c, q, now):
+    sp = _SH.get(c); return sp[-1][1] if sp and now - sp[-1][0] <= 10 else q.get("spx")
+
+
+def zone_guard(c, px, strike, up, now):
+    """Zone levels between the coin's price and the strike on the leader's side (empty = nothing guards it)."""
+    if not px or not strike: return []
+    lows, highs = zones(c, now)
+    return [v for v in lows if strike < v < px] if up else [v for v in highs if px < v < strike]
+
+
+def sfmt(v): return f"{v:,.0f}" if v >= 1000 else f"{v:,.2f}" if v >= 10 else f"{v:.4f}" if v >= 0.1 else f"{v:.5f}"
+
+
+def zone_txt(c, q, up, now):
+    """📍 nearest demand under / supply over the coin's price, and whether a zone guards the side that's ahead."""
+    px, st = spot_now(c, q, now), q.get("strike")
+    if not px or not st: return ""
+    lows, highs = zones(c, now)
+    dn = max([v for v in lows if v < px], default=None); su = min([v for v in highs if v > px], default=None)
+    if dn is None and su is None: return ""
+    g = zone_guard(c, px, st, up, now); d = "UP" if up else "DOWN"
+    tail = (f" · ✅ {len(g)} zone{'s guard' if len(g) > 1 else ' guards'} {d} (first at {sfmt(max(g) if up else min(g))})" if g
+            else f" · nothing guards {d} before the strike {sfmt(st)}")
+    return f"📍 {sfmt(px)} · demand {sfmt(dn) if dn else '—'} · supply {sfmt(su) if su else '—'}{tail}"
+
+
 def lock_z(c, q, now):
     """(moves past the strike, minutes left): + = UP side ahead. Live coin price if fresh, else the minute's."""
     if None in (q.get("strike"), q.get("ssv")) or not q.get("t1"): return None
@@ -1705,16 +1767,24 @@ def live_locks(L_, now):
         if not bk: continue
         ask = bk[1] if up else 1 - bk[0]
         if not LOCK_LO <= ask <= LOCK_HI: continue
-        L_.locks.append(dict(t=round(now), c=c, tk=tk, up=up, px=round(ask, 2), z=round(abs(z), 2), tl=round(tl, 1), t1=q["t1"]))
+        g = zone_guard(c, spot_now(c, q, now), q["strike"], up, now); zb = int(bool(g)); Z_ = ZONE_REC
+        L_.locks.append(dict(t=round(now), c=c, tk=tk, up=up, px=round(ask, 2), z=round(abs(z), 2), tl=round(tl, 1), t1=q["t1"], zb=zb))
+        try:
+            fl = f"{DATA}/lock_log_zone.csv.gz"; os.makedirs(DATA, exist_ok=True)
+            pd.DataFrame([dict(t=round(now), tk=tk, zb=zb, n=len(g))]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
+        except Exception as e: print("lock zone log:", e, flush=True)
         win, lose = 1 - ask - fee(ask), ask + fee(ask)
-        out.append(f"🔐 {c} {'UP' if up else 'DOWN'} ≤{cents(ask)} · hold to the {et(q['t1'])} close · {c} is {abs(z):.1f} typical moves "
-                   f"{'above' if up else 'below'} the strike with {tl:.0f} min left · win +{win * 100:.0f}¢ / loss −{lose * 100:.0f}¢ per contract")
+        zl = (f"📍 STRONG: {len(g)} {'demand' if up else 'supply'} zone{'s guard' if len(g) > 1 else ' guards'} it (first at {sfmt(max(g) if up else min(g))}) — "
+              f"tested {Z_['zw']}/{Z_['zn']} won" if g else
+              f"weaker: no zone guards it — tested {Z_['nw']}/{Z_['nn']} won (lost 1 in {Z_['nn'] / max(Z_['nn'] - Z_['nw'], 1):.0f}), size smaller")
+        out.append((zb, f"{'🔐📍' if zb else '🔐'} {c} {'UP' if up else 'DOWN'} ≤{cents(ask)} · hold to the {et(q['t1'])} close · {c} is {abs(z):.1f} typical moves "
+                   f"{'above' if up else 'below'} the strike with {tl:.0f} min left · win +{win * 100:.0f}¢ / loss −{lose * 100:.0f}¢ per contract · {zl}"))
     if out:
-        R_ = LOCK_REC
-        notify("🔐 LOCK " + ", ".join(o.split(" · ")[0][2:] for o in out), "\n".join(out) +
+        R_ = LOCK_REC; out.sort(key=lambda o: -o[0]); strong = any(o[0] for o in out); out = [o[1] for o in out]
+        notify(("🔐📍 STRONG LOCK " if strong else "🔐 LOCK ") + ", ".join(o.split(" · ")[0].split(" ", 1)[1] for o in out), "\n".join(out) +
                f"\nTested on 3 months of windows: won {R_['w']} of {R_['n']} ({R_['w'] / R_['n']:.1%}), {R_['roi']} per $ after fees, "
                f"{R_['days']} of days positive. NOT a guarantee: about 1 in 35 still flips, and one loss erases ~25-30 wins, so size so a "
-               "loss is affordable. Buy at or under the price shown; skip it if the price is already above 97¢.", 4)
+               "loss is affordable. Buy at or under the price shown; skip it if the price is already above 97¢.", 5 if strong else 4)
 
 
 def lock_txt(L_):
@@ -1968,7 +2038,9 @@ def sel_row(c, ev_, sh, p, mid, q, L_=None):
 LEGEND = ("Key: ⭐ buy · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/↓DOWN = where the market leans) · ↳ = details for the line above · 💵 max price · 💰 take-profit · "
           + "92% to hit / 70% ends DOWN = the bots' own tested chance this call or lean ends right (past calls with the same setup; else this market, price & time left over 2 weeks) — not Kalshi's price · 🧪 = the record behind it · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
-          + ("🔐 LOCK = coin far past the strike late in the window: tested ~97% win, small profit per win, a loss costs ~25-30 wins · " if CRYPTO else "")
+          + ("🔐 LOCK = coin far past the strike late in the window: tested ~97% win, small profit per win, a loss costs ~25-30 wins · "
+             "🔐📍 STRONG = a 📍 zone also guards it (tested ~98-99%) · 📍 demand = recent lows / supply = recent highs of the coin's price (6 h); "
+             "✅ guard = one sits between the price and the strike, so the price must break it to flip · " if CRYPTO else "")
           + "↳ 💸 under a market = that market's scalp read · 🪙 = a side hit 1¢: how far it has bounced and the tested odds of 5/10/15¢ (watch only: loses on average) · "
           + "🐋$12k next to a call = whale money this window is on the same side · 🔮 next 5 min = where that side's price usually goes (half the time inside the range; 1 in 4 reaches / dips that far) · ↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
           + ("🎯 bounce: rare cheap side (top 1%) that has come back to win ~1 in 4-5 — hold to the close, small stake · " if CRYPTO else "") + "⏰ time pattern: this market/hour's side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~3 min (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
