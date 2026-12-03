@@ -35,31 +35,6 @@
  },
  "skipslot": "2026-12-03 11:37",
  "lpos": {
-  "COPPER": {
-   "side": -1,
-   "entry": 5.552909,
-   "stop": 0,
-   "tgt": 0,
-   "best": 5.552909,
-   "n": 0,
-   "t0": 1796315762.015376,
-   "kind": "fav15",
-   "k": {
-    "ticker": "KXCOPPER15M-26DEC031145-45",
-    "side": "NO",
-    "cost": 0.92,
-    "k": 5.68525,
-    "close": "2026-12-03 16:45:00+00:00"
-   },
-   "tp": 0.995,
-   "bail": 0.6,
-   "parent": null,
-   "prob": 0.9168312527622208,
-   "id": 2132,
-   "at": "11:36 AM",
-   "at_px": "$5.5529",
-   "early": false
-  },
   "NATGAS": {
    "side": 1,
    "entry": 10.155,
@@ -8755,11 +8730,11 @@
    "raw": "1-0"
   },
   "COPPER|fav15": {
-   "n": 200.0,
-   "w": 178.0,
-   "rate": 0.89,
+   "n": 201.0,
+   "w": 179.0,
+   "rate": 0.891,
    "expected": 0.895,
-   "raw": "178-22"
+   "raw": "179-22"
   },
   "GOLD|early": {
    "n": 3.0,
@@ -10198,7 +10173,7 @@
    "p": 0.027,
    "mid": 0.025,
    "reg": "fresh",
-   "T": -0.3,
+   "T": -0.5,
    "ask": 0.98,
    "edge": -0.017,
    "why_not": "waits for the 9/6-min checks"
@@ -10216,7 +10191,7 @@
    "p": 0.99,
    "mid": 0.995,
    "reg": "fresh",
-   "T": -0.3,
+   "T": -0.5,
    "ask": 1.0,
    "edge": -0.01,
    "why_not": "waits for the 9/6-min checks"
@@ -10234,7 +10209,7 @@
    "p": 0.01,
    "mid": 0.001,
    "reg": "lagged",
-   "T": -0.4,
+   "T": -0.5,
    "ask": 1.0,
    "edge": -0.01,
    "why_not": "waits for the 9/6-min checks"
@@ -10252,7 +10227,7 @@
    "p": 0.01,
    "mid": 0.005,
    "reg": "lagged",
-   "T": -0.4,
+   "T": -0.5,
    "ask": 1.0,
    "edge": -0.01,
    "why_not": "waits for the 9/6-min checks"
@@ -10261,7 +10236,7 @@
    "p": 0.01,
    "mid": 0.005,
    "reg": "lagged",
-   "T": -0.4,
+   "T": -0.5,
    "ask": 1.0,
    "edge": -0.01,
    "why_not": "waits for the 9/6-min checks"
@@ -10366,9 +10341,9 @@
   "WTI|fresh"
  ],
  "platt": {
-  "a": -0.1967,
-  "b": 0.9903,
-  "n": 2038
+  "a": -0.1966,
+  "b": 0.9906,
+  "n": 2039
  },
  "favwhy": {
   "BRENT": "waits for the 9/6-min checks",
