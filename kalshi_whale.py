@@ -2577,7 +2577,7 @@ CHECKS = ((11, 10.4, 11.6), (8, 7.4, 8.6), (5, 4.4, 5.6))   # compact mode: chec
 
 def update9_c(L_, R, upd, b):
     """Check-in: what changed since the last push for this window (calls made, dropped, flipped)."""
-    rows, same, calls, newc, swl = [], [], [], [], []; nch = nflip = 0; left = None; link = None
+    rows, same, calls, newc, swl, leans = [], [], [], [], [], []; nch = nflip = 0; left = None; link = None
     for c in [x for x in SHOW if x in upd]:
         p, mid, q, flow = upd[c]; sh = L_.shown.get(q.get("tk"))
         if not sh or not on("board_update", c): continue
@@ -2592,11 +2592,13 @@ def update9_c(L_, R, upd, b):
             lm = live_mid(q.get("tk"), mid); ev_ = note_call(sh, p, q["tl"], lm, q.get("dmid1", 0.0), bpx, setup_rate(R, c, p, lm, q, bpx)); f = sh.get("first")
             if CRYPTO:
                 if f: calls.append(f"{c} {'UP' if f['up'] else 'DOWN'}{'🐋' if whale_tag(L_, q.get('tk'), f['up']) else ''}")
+                elif ev_ != "new": leans.append(f"{c} {'↑' if up else '↓'}{ps:.0%}")
                 if ev_ == "new": newc.append(f"{c} {d}{'🐋' if whale_tag(L_, q.get('tk'), up) else ''} ≤{cents(bpx)}"); link = link or f"{WEB}/{K15[c].lower()}"; nch += 1
                 if ev_ in ("flip", "against"): nflip += 1
                 blk, scr = coin_block(L_, R, c, p, mid, q, ev_, sh); rows += blk + scalp_sub(L_, c, q.get("tk"), scr); swl.append(scr); continue
             txt, kind = sel_row(c, ev_, sh, p, mid, q, L_)
             if f: calls.append(f"{c} {'UP' if f['up'] else 'DOWN'}{'🐋' if whale_tag(L_, q['tk'], f['up']) else ''}")
+            elif ev_ != "new": leans.append(f"{c} {'↑' if up else '↓'}{ps:.0%}")
             if ev_ == "new":
                 bp = buy_px(L_, q["tk"], up, q); txt += f"\n   ↳ 💵 ≤{cents(bp)}" + sell_plan(bp, q["tl"], q["t1"]) + spread_note(q) + tested(sh.get("setup"))
                 newc.append(f"{c} {d}{'🐋' if whale_tag(L_, q['tk'], up) else ''} ≤{cents(bp)}"); link = link or f"{WEB}/{K15[c].lower()}"
@@ -2619,13 +2621,14 @@ def update9_c(L_, R, upd, b):
     rows = ([hb] if (hb := holiday_banner()) else []) + rows     # each market's 💸 scalp line sits under its call
     m = f"{round(left)} min left" if left is not None else ""
     if SELECT:
-        # check-ins push only when something happened: a new ⭐ call or a reversal (2026-12-03: '🔄 · don't buy yet' boards were noise;
-        # scalps already get their own instant 💸 push)
-        if not newc and not nflip: return
-        head = ("🔒 " + ", ".join(calls)) if calls else "don't buy yet"
+        # every check-in pushes (2026-12-03: skipping quiet ones left whole windows silent after the opening board);
+        # with no call the title says where each market is leaning, so the lock screen still tells you something
+        head = ("🔒 " + ", ".join(calls)) if calls else "no call yet"
+        if leans: head += " · leaning " + ", ".join(leans[:6])
         rows = arrange(rows) + ([""] + [tl_] if (tl_ := today_line(L_)) else [])
         if newc: notify(f"⭐ BUY {', '.join(newc)} · {m} · {et(b)}" + (f" · {head}" if calls and len(calls) > len(newc) else ""), "\n".join(rows), 5, link)   # lock-screen first: urgent
-        else: notify(f"🚨 {et(b)} · {m} · {nflip} reversal · {head}", "\n".join(rows), 4)
+        elif nflip: notify(f"🚨 {et(b)} · {m} · {nflip} reversal · {head}", "\n".join(rows), 4)
+        else: notify(f"🔄 {et(b)} · {m} · {head}", "\n".join(rows), 3 if calls else 2)
     else:
         notify(f"🔄 {et(b)} window · " + (f"{nflip} flipped" if nflip else f"{nch} changed" if nch else "no changes") + f" ({m})", "\n".join(rows), 2)
 
@@ -2750,7 +2753,7 @@ def flow_of(L_, c, tk):
 def final_c(L_, R, fin, b):
     """~5 min before the close: the last call (the most accurate checkpoint the scanner posts)."""
     if not on("board_update"): return
-    rows, strong, newf, swf = [], [], [], []
+    rows, strong, newf, swf, leans = [], [], [], [], []
     for c in [x for x in SHOW if x in fin]:
         p, mid, q, flow = fin[c]; tk = q.get("tk"); sh = L_.shown.get(tk)
         if not sh or not on("board_update", c): continue
@@ -2761,6 +2764,7 @@ def final_c(L_, R, fin, b):
         if SELECT and CRYPTO:
             f = L_.shown[tk].get("first")
             if f: strong.append(f"{c} {'UP' if f['up'] else 'DOWN'}{'🐋' if whale_tag(L_, tk, f['up']) else ''}" + (" 🚨" if ev_ in ("flip", "against") else ""))
+            elif ev_ != "new": leans.append(f"{c} {'↑' if up else '↓'}{ps:.0%}")
             if ev_ == "new": newf.append(f"{c} {d}{'🐋' if whale_tag(L_, tk, up) else ''} ≤{cents(bpx)}")
             blk, scr = coin_block(L_, R, c, p, mid, q, ev_, L_.shown[tk]); rows += blk + scalp_sub(L_, c, tk, scr); swf.append(scr); continue
         if SELECT:
@@ -2768,6 +2772,7 @@ def final_c(L_, R, fin, b):
             if ev_ == "new":
                 bp = buy_px(L_, tk, up, q); txt += f"\n   ↳ 💵 ≤{cents(bp)}" + sell_plan(bp, q["tl"], q["t1"]) + spread_note(q) + tested(L_.shown[tk].get("setup")); newf.append(f"{c} {d}{'🐋' if whale_tag(L_, tk, up) else ''} ≤{cents(bp)}")
             if f: strong.append(f"{c} {'UP' if f['up'] else 'DOWN'}{'🐋' if whale_tag(L_, tk, f['up']) else ''}" + (" 🚨" if kind == "warn" else ""))
+            elif ev_ != "new": leans.append(f"{c} {'↑' if up else '↓'}{ps:.0%}")
             tr = trend_txt(L_.shown[tk], p, mid)
             rows.append(with_trend(txt, tr) if txt else f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + tr + gated_txt(L_.shown[tk], p, mid, q["tl"], c))
             sl = scalp_row(L_, R, c, q, tk, final=True); rows += scalp_sub(L_, c, tk, sl)
@@ -2780,10 +2785,10 @@ def final_c(L_, R, fin, b):
     rows = ([hb] if (hb := holiday_banner()) else []) + rows     # each market's 💸 scalp line sits under its call
     rec, line = wl_line(L_); u5 = u5_txt(L_)
     flips = any("🚨" in x for x in strong)
-    if SELECT and not newf and not flips: return    # nothing new since the 5-min push (2026-12-03: the Final was a near-duplicate a minute later)
     tail = [x for x in [today_line(L_)] if x] if SELECT else [x for x in ((f"Final calls today: {u5}" if u5 else ""), line) if x]
     if SELECT: rows = arrange(rows)
-    pick = (("🔒 " if SELECT else "⭐ ") + ", ".join(strong)) if strong else ("don't buy" if SELECT else "no strong picks")
+    pick = (("🔒 " if SELECT else "⭐ ") + ", ".join(strong)) if strong else ("no call" if SELECT else "no strong picks")
+    if SELECT and leans: pick += " · leaning " + ", ".join(leans[:6])
     notify((f"⭐ BUY {', '.join(newf)} · " if newf else "") + f"🏁 Final {et(b)} · {pick} · {'3-4' if COMPACT else '5'} min left",
            "\n".join(rows + ([""] + tail if tail else [])), 5 if newf else 4 if flips else 3, f"{WEB}/{K15[list(fin)[0]].lower()}" if fin else None)
 
