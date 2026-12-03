@@ -49,3 +49,21 @@ for k, v in K._LL.get("scalp", {}).items(): P(f"  💸 {k}: {v}")
 P("  ⏰ muted: " + (", ".join(k for k, v in K._LL.get("pat", {}).items() if v.get("off")) or "none"))
 P(f"  🔐 {K._LL.get('lock')} · 🪙 {K._LL.get('penny')}")
 for l in K.learn_txt(): P("  " + l)
+
+# 🔮 proposed correction, walk-forward on the live log: three multipliers fitted on the previous 600 graded forecasts
+# (middle range → 50% inside, spike level → 25% reached, dip level → 25% reached), applied to the next 50.
+def fit3(G):
+    S = np.arange(0.5, 3.01, 0.05)
+    ins = [(((G.m5 >= G.q50 - s * (G.q50 - G.q25)) & (G.m5 <= G.q50 + s * (G.q75 - G.q50))).mean()) for s in S]
+    rch = [((G.h5 >= G.m + s * (G.hi - G.m)).mean()) for s in S]; dp = [((G.l5 <= G.m + s * (G.lo - G.m)).mean()) for s in S]
+    pick = lambda v, aim: float(S[int(np.argmin(np.abs(np.array(v) - aim)))])
+    return pick(ins, .5), pick(rch, .25), pick(dp, .25)
+if len(F) >= 700:
+    out = []
+    for i in range(600, len(F), 50):
+        si, sh, sl = fit3(F.iloc[i - 600:i]); T = F.iloc[i:i + 50]
+        out.append(pd.DataFrame(dict(i=((T.m5 >= T.q50 - si * (T.q50 - T.q25)) & (T.m5 <= T.q50 + si * (T.q75 - T.q50))),
+                                     h=T.h5 >= T.m + sh * (T.hi - T.m), l=T.l5 <= T.m + sl * (T.lo - T.m))))
+    O = pd.concat(out); si, sh, sl = fit3(F.tail(600))
+    P(f"\n  PROPOSED (walk-forward on {len(O)} later forecasts): inside {O.i.mean():.1%} · reached high {O.h.mean():.1%} · dipped low {O.l.mean():.1%} (aim 50/25/25)")
+    P(f"  multipliers now: middle ×{si:.2f} · spike ×{sh:.2f} · dip ×{sl:.2f}")
