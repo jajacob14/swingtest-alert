@@ -331,7 +331,7 @@ def harvest():
     out = pd.concat([read_gz(f"{DATA}/c_whales.csv.gz")] + wh, ignore_index=True) if wh else read_gz(f"{DATA}/c_whales.csv.gz")
     if len(out): out.drop_duplicates(["t", "tk", "sd"]).to_csv(f"{DATA}/c_whales.csv.gz", index=False, compression="gzip")
     for p in glob.glob(f"{DATA}/*"):
-        if not os.path.basename(p).startswith(("k15_", "c_whales", "meta", "state", "live_preds", "spot_", "flow_log", "scalp_log", "ticks", "calls_log", "scalp_calls", "pat_log", "bounce_log", "p5_log", "path5_live", "lock_log", "penny_log")): os.remove(p)
+        if not os.path.basename(p).startswith(("k15_", "c_whales", "meta", "state", "live_preds", "spot_", "flow_log", "scalp_log", "ticks", "calls_log", "scalp_calls", "pat_log", "bounce_log", "p5_log", "path5_live", "lock_log", "penny_log", "swing_log")): os.remove(p)
     print(f"HARVEST: {len(out)} commodity whale events kept · {n_marks} commodity snapshots seen", flush=True)
     return out
 
@@ -815,6 +815,7 @@ class Live:
         self.scalps = st.get("scalps", [])        # scalp alerts: entry, best price traded since, outcome at the close
         self.bnc = st.get("bnc", [])              # 🎯 deep-bounce picks (crypto): held to the close, graded at settlement
         self.locks = st.get("locks", [])          # 🔐 later-half locks (crypto): held to the close, graded at settlement
+        self.swing = st.get("swing", [])          # 🚀 swing trial (silent): cheap side the swing model liked, graded, never pushed
         self.penny = st.get("penny", [])          # 🪙 1¢ sides (watch only): best price reached before the close, graded
         self.pat = st.get("pat", [])              # ⏰ time-pattern picks: graded at settlement, tallied separately
         self.lw = st.get("lw", [])                # lean record per window: [t1, market, right] (right only if EVERY lean shown was right)
@@ -936,7 +937,8 @@ class Live:
                     pat=[x for x in self.pat if x["t1"] > time.time() - 7 * 86400],
                     bnc=[x for x in self.bnc if x["t1"] > time.time() - 7 * 86400],
                     locks=[x for x in self.locks if x["t1"] > time.time() - 7 * 86400],
-                    penny=[x for x in self.penny if x["t1"] > time.time() - 7 * 86400])
+                    penny=[x for x in self.penny if x["t1"] > time.time() - 7 * 86400],
+                    swing=[x for x in getattr(self, "swing", []) if x["t1"] > time.time() - 7 * 86400])
 
 
 # ---------------- live: 15-min predictions ----------------
@@ -978,7 +980,9 @@ def live_pred(R, c, w):
                                                   sr3=float(r.sr3.iloc[0]) if "sr3" in r else None, kvol=float(r.kvol.iloc[0]),
                                                   spx=float(r.spx.iloc[0]) if "spx" in r and r.spx.notna().iloc[0] else None,
                                                   ssv=float(r.ssv.iloc[0]) if "ssv" in r and r.ssv.notna().iloc[0] else None,
-                                                  strike=float(pd.to_numeric(r.strike, errors="coerce").iloc[0]))
+                                                  strike=float(pd.to_numeric(r.strike, errors="coerce").iloc[0]),
+                                                  churn=float(D.dmid1.abs().tail(3).sum()) if "dmid1" in D else 0.0,
+                                                  ofi3=float(r.ofi3.iloc[0]) if "ofi3" in r else 0.0, bigc=float(r.bigc.iloc[0]) if "bigc" in r else 0.0)
 
 
 def kmoney(x):
@@ -1294,6 +1298,57 @@ def scalp_sub(L_, c, tk, sl):
 PENNY_TL = 0.25
 _PN2 = load_json(f"{DIR}/penny2.json", {})
 PENNY_COLS = ("t", "c", "tk", "up", "px", "tl", "t1", "best", "won")   # penny_log.csv.gz layout (never change)
+
+
+# 🚀 swing trial — research_swing2.py (2026-12-03): could we call cheap-side (15-40¢) comebacks BEFORE they happen?
+# Walk-forward: 5-coin model and commodities = nothing beyond the price; the 9-coin model's top 2% with 6-13 min left
+# held +10-13%, but fading (early weeks +20%, recent +2%). So it runs SILENTLY: logged and graded, never pushed, until
+# the live record shows it's real (daily review checks it; ~2 weeks).
+_SWG = load_json(f"{DIR}/swing2.json", {})
+SWING_COLS = ("t", "c", "tk", "up", "px", "p", "tl", "t1", "best", "won")   # swing_log.csv.gz layout (never change)
+
+
+def swing_note(L_, c, tk, q, now):
+    """Once a minute per coin: score the cheap side with the swing model; log the first top-2% pick per window."""
+    if not _SWG or not tk or any(x["tk"] == tk for x in L_.swing): return
+    tl = q["tl"]
+    if not 6 <= tl <= 13: return
+    up = (q["bid"] + q["ask"]) / 2 < 0.5; sg_ = 1 if up else -1
+    ask = q["ask"] if up else 1 - q["bid"]
+    if not 0.15 <= ask <= 0.40: return
+    px, st, sv = spot_now(c, q, now), q.get("strike"), q.get("ssv")
+    zd = sup = wall = 0.0
+    if px and st and sv:
+        zd = math.log(px / st) / (max(sv, 1e-5) * math.sqrt(max(tl - 0.5, 0.25))) * sg_
+        lows, highs = zones(c, now); back = [v for v in lows if v < px] if up else [v for v in highs if v > px]
+        sup = min(min(abs(math.log(v / px)) for v in back) / max(sv, 1e-5), 9.0) if back else 9.0
+        wall = float(sum(px < v < st for v in highs) if up else sum(st < v < px for v in lows))
+    nz = lambda v: float(v) if v is not None and v == v else 0.0
+    f = dict(ask=ask, tl=tl, spread=q["ask"] - q["bid"], m1=nz(q.get("dmid1")) * sg_, m3=nz(q.get("dmid3")) * sg_, m5=nz(q.get("dmid5")) * sg_,
+             churn=nz(q.get("churn")), kvz=0.0, ofi=nz(q.get("ofi3")) * sg_, bigc=nz(q.get("bigc")) * sg_, sg=nz(q.get("sgap")) * sg_,
+             s1=nz(q.get("sr1")) * sg_, s3=nz(q.get("sr3")) * sg_, s5=nz(q.get("sr5")) * sg_, svz=nz(q.get("svz")), zd=zd, sup=sup, wall=wall)
+    z = [min(max((f[k] - m) / (sd or 1), -6), 6) for k, m, sd in zip(_SWG["F"], _SWG["mu"], _SWG["sd"])]
+    lg = math.log(min(max(ask, .01), .99) / (1 - min(max(ask, .01), .99))) + _SWG["w"][0] + sum(w * v for w, v in zip(_SWG["w"][1:], z))
+    p = 1 / (1 + math.exp(-lg)); edge = p - ask - fee(ask)
+    if edge < _SWG["T"]: return
+    bk = live_book(tk); buy = (bk[1] if up else 1 - bk[0]) if bk else ask
+    L_.swing.append(dict(t=round(now), c=c, tk=tk, up=up, px=round(buy, 2), p=round(p, 3), tl=round(tl, 1), t1=q["t1"],
+                         best=round((bk[0] if up else 1 - bk[1]) if bk else ask, 3)))
+
+
+def swing_track(L_, now):
+    """Every loop: the best price each trial pick could have been sold at (for the +20¢ check)."""
+    for x in getattr(L_, "swing", []):
+        if "won" in x or now >= x["t1"]: continue
+        bk = live_book(x["tk"])
+        if bk: x["best"] = round(max(x["best"], bk[0] if x["up"] else 1 - bk[1]), 3)
+
+
+def swing_tally(L_):
+    g = [x for x in getattr(L_, "swing", []) if "won" in x and x["t1"] > time.time() - 7 * 86400]
+    if not g: return ""
+    w = sum(x["won"] for x in g); co = sum(x["px"] + fee(x["px"]) for x in g); pl = sum(x["won"] - x["px"] - fee(x["px"]) for x in g)
+    return f"🧪 🚀 swing trial (silent, not a signal yet) 7d: {w}-{len(g) - w} at ~{sum(x['px'] for x in g) / len(g) * 100:.0f}¢ · {pl / max(co, 1e-9):+.0%} per $ held"
 
 
 def penny_watch(L_, now):
@@ -2118,7 +2173,7 @@ def pat_txt(L_):
 def scoreboard(L_):
     """The report tallies, on every call sheet: calls, leans, scalps, per-market W/L."""
     _, line = wl_line(L_)
-    out = [x for x in [line, lock_txt(L_), lean_line(L_), scalpc_txt(L_), bnc_txt(L_), pat_txt(L_), penny_tally(L_)] + market_wl(L_) + learn_txt() if x]
+    out = [x for x in [line, lock_txt(L_), lean_line(L_), scalpc_txt(L_), bnc_txt(L_), pat_txt(L_), penny_tally(L_), swing_tally(L_)] + market_wl(L_) + learn_txt() if x]
     return ["━━ 📊 Scorecard ━━"] + out if out else []
 
 
@@ -2824,7 +2879,7 @@ def live():
                     x.update(open=False, hit=int(x["best"] >= x["tgt"] - 1e-9)); fl = f"{DATA}/scalp_calls.csv.gz"; os.makedirs(DATA, exist_ok=True)
                     pd.DataFrame([{k_: x.get(k_) for k_ in SCALP_LOG_COLS}]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")  # fixed columns (an extra field broke the CSV on 2026-12-01)
             vol_watch(L_, now)
-            live_scalps(L_, now); live_bounces(L_, now); live_locks(L_, now); penny_watch(L_, now)
+            live_scalps(L_, now); live_bounces(L_, now); live_locks(L_, now); penny_watch(L_, now); swing_track(L_, now)
             for tk_, sh_ in L_.shown.items():   # best price each locked call's side was sellable at after the call (take-profit check)
                 f_ = sh_.get("first")
                 if f_ and f_.get("best") is not None and now < sh_.get("t1", 0):
@@ -2860,6 +2915,9 @@ def live():
                     if tl <= b and str(b) not in S["cp"] and tl > b - 2.5: S["cp"][str(b)] = [round(p, 4), round(mid, 4)]
                 p5_note(c, tk, q, now); p = live_cal(c, p, mid)
                 if CRYPTO: _LQ[c] = dict(q, tk=tk)   # 🧠 graded raw; shown corrected
+                if CRYPTO:
+                    try: swing_note(L_, c, tk, q, now)
+                    except Exception as e: print("swing_note:", e, flush=True)
                 lw = low_live(R, c)
                 if lw: q["low"] = lw
                 if (lw and lw["ok"] and (R.get("low") or {}).get("proven", {}).get(c) and on("low_spikes", c)
@@ -2981,6 +3039,10 @@ def settle(L_):
         res = (get(f"/markets/{tk}").get("market") or {}).get("result")
         if res not in ("yes", "no"): continue
         up = res == "yes"
+        for x in getattr(L_, "swing", []):
+            if x["tk"] == tk and "won" not in x:
+                x["won"] = int(x["up"] == up); fl = f"{DATA}/swing_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
+                pd.DataFrame([{k_: x.get(k_) for k_ in SWING_COLS}]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
         for x in getattr(L_, "penny", []):
             if x["tk"] == tk and "won" not in x:
                 x["won"] = int(x["up"] == up); fl = f"{DATA}/penny_log.csv.gz"; os.makedirs(DATA, exist_ok=True)

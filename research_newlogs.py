@@ -32,6 +32,16 @@ if len(N):
     for t in (0.05, 0.10, 0.15, 0.20): P(f"  bounced to {t * 100:.0f}¢: {(N.best >= t - 1e-9).sum()} of {len(N)} ({(N.best >= t - 1e-9).mean():.1%})")
     P(f"  by time left: " + ", ".join(f"{k}: {len(g)} · 10¢ {(g.best >= .1 - 1e-9).mean():.0%}" for k, g in N.groupby(pd.cut(N.tl, [0, 1, 3, 6, 9, 15]), observed=True)))
 
+if K.CRYPTO:
+    W = num(K.read_gz(f"{K.DATA}/swing_log.csv.gz", list(K.SWING_COLS))).dropna(subset=["won", "px"])
+    P(f"\n== 🚀 swing trial, silent ({K.PROFILE}) · {len(W)} graded")
+    if len(W):
+        co = W.px + fee(W.px); pl = W.won - co
+        P(f"  {wl(W.won)} ({W.won.mean():.1%}) · paid {W.px.mean() * 100:.0f}¢ · model said {W.p.mean():.0%} · held {pl.sum() / co.sum():+.1%} per $ · "
+          f"swung +20¢ {(W.best >= W.px + 0.2 - 1e-9).mean():.0%}")
+        W["day"] = pd.to_datetime(W.t1, unit="s").dt.date
+        P("  by day: " + ", ".join(f"{d} {wl(x.won)} {(x.won - x.px - fee(x.px)).sum() / (x.px + fee(x.px)).sum():+.0%}" for d, x in W.groupby("day")))
+
 F = num(K.read_gz(f"{K.DATA}/p5_log.csv.gz", list(K.P5_COLS))).dropna(subset=["m5", "q25", "q75"])
 P(f"\n== 🔮 5-min forecast ({K.PROFILE}) · {len(F)} graded")
 if len(F):
