@@ -1487,8 +1487,9 @@ def learn_txt():
         tags = [f"⏸ {m}" for m, v in S.items() if v["off"]] + [f"stricter {m}" for m, v in S.items() if not v["off"] and v["bump"] >= 0.03]
         out.append(f"🧠 💸 popped {h:.0%} vs {pm:.0%} said (n {n})" + (" · " + " · ".join(tags[:4]) if tags else ""))
     if _P5S.get("inside") is not None:
-        s_ = _P5S["s"]; adj = "" if 0.93 <= s_ <= 1.07 else f" → ranges {'widened' if s_ > 1 else 'narrowed'} ×{s_:.2f}"
-        out.append(f"🧠 🔮 ranges held {_P5S['inside']:.0%} (aim 50%) · spike level hit {_P5S['reach']:.0%} · dip {_P5S['dip']:.0%} (aim 25%) · n {_P5S['n']}{adj}")
+        f_ = [(nm, _P5S[k]) for nm, k in (("range", "s"), ("spike", "sh"), ("dip", "sl")) if not 0.93 <= _P5S[k] <= 1.07]
+        adj = (" → corrected: " + " · ".join(f"{nm} ×{v:.2f}" for nm, v in f_)) if f_ else ""
+        out.append(f"🧠 🔮 uncorrected ranges held {_P5S['inside']:.0%} (aim 50%) · spike hit {_P5S['reach']:.0%} · dip {_P5S['dip']:.0%} (aim 25%) · n {_P5S['n']}{adj}")
     K_ = _LL.get("lock")
     if K_: out.append(f"🧠 🔐 locks live {K_['rec']} ({K_['rate']:.1%}) vs {K_['paid']:.0%} paid · {K_['pl'] * 100:+.0f}¢/contract, 14d" + (" · ⏸ paused (losing money)" if K_["off"] else ""))
     P = _LL.get("pcal") or {}
@@ -1840,7 +1841,7 @@ WHALE_AGREE = ALERT_WHALE / 2   # net whale money this window on the call's side
 
 _P5 = load_json(f"{DIR}/path5.json", {})   # research_path5.py: 5-min moves by price, minutes left, calm/wild
 _P5Q, _P5G = {}, []   # forecasts waiting to be graded (ticker -> list) · recently graded forecasts
-_P5S = {"s": 1.0, "n": 0, "inside": None, "reach": None, "dip": None, "t": 0, "loaded": False}
+_P5S = {"s": 1.0, "sh": 1.0, "sl": 1.0, "n": 0, "inside": None, "reach": None, "dip": None, "t": 0, "loaded": False}
 P5_COLS = ("t", "c", "tk", "key", "m", "q25", "q50", "q75", "hi", "lo", "m5", "h5", "l5")   # p5_log.csv.gz layout (never change)
 
 
@@ -1863,7 +1864,7 @@ def path5_txt(c, tk, q, up):
     if not x: return ""
     s_, m = _P5S["s"], x["m"]; cl = lambda v: min(max(v, 0.01), 0.99)
     q25, q75 = cl(x["q50"] - s_ * (x["q50"] - x["q25"])), cl(x["q50"] + s_ * (x["q75"] - x["q50"]))
-    hi, lo = cl(m + s_ * (x["hi"] - m)), cl(m + s_ * (x["lo"] - m))
+    hi, lo = cl(m + _P5S["sh"] * (x["hi"] - m)), cl(m + _P5S["sl"] * (x["lo"] - m))   # spike / dip levels corrected separately
     now, a, b_, reach, dip = (m, q25, q75, hi, lo) if up else (1 - m, 1 - q75, 1 - q25, 1 - lo, 1 - hi)
     return (f"🔮 next 5 min: {'UP' if up else 'DOWN'} {cents(now)} → usually {cents(a)}–{cents(b_)} · 1 in 4 reaches {cents(reach)}"
             f" · 1 in 4 dips to {cents(dip)}")
@@ -1878,15 +1879,21 @@ def p5_note(c, tk, q, now):
 
 
 def p5_stats():
-    """From the last 600 graded forecasts: how often the range held / the spike and dip levels were reached, and the
-    width multiplier that makes the range hold half the time (median miss ÷ half-range; 1.0 = table already right)."""
+    """From the last 600 graded forecasts: how often the range held / the spike and dip levels were reached, and three
+    width multipliers fitted straight to the aims (range holds 50% · spike reached 25% · dip reached 25%). The ranges
+    are lopsided, so one 'median miss ÷ half-range' factor didn't fix them (live 2026-12-03: held 35-40%, dips 52%);
+    fitted this way on the previous 600 and tested on the next forecasts: held 49-51%, spike 21-25%, dip 27-29%."""
     G = _P5G[-600:]; _P5S["n"] = len(G)
     if len(G) < 60: return
-    half = np.maximum((np.array([g["q75"] for g in G]) - np.array([g["q25"] for g in G])) / 2, 0.01)
-    miss = np.abs(np.array([g["m5"] for g in G]) - np.array([g["q50"] for g in G]))
-    _P5S.update(s=float(np.clip(np.median(miss / half), 0.6, 1.8)),
-                inside=float(np.mean([g["q25"] <= g["m5"] <= g["q75"] for g in G])),
-                reach=float(np.mean([g["h5"] >= g["hi"] for g in G])), dip=float(np.mean([g["l5"] <= g["lo"] for g in G])))
+    a = {k: np.array([float(g[k]) for g in G]) for k in ("m", "q25", "q50", "q75", "hi", "lo", "m5", "h5", "l5")}
+    S = np.arange(0.5, 3.01, 0.05)
+    best = lambda r, aim: float(S[int(np.argmin(np.abs(np.array(r) - aim)))])
+    ins = [np.mean((a["m5"] >= a["q50"] - s * (a["q50"] - a["q25"])) & (a["m5"] <= a["q50"] + s * (a["q75"] - a["q50"]))) for s in S]
+    rch = [np.mean(a["h5"] >= a["m"] + s * (a["hi"] - a["m"])) for s in S]
+    dip = [np.mean(a["l5"] <= a["m"] + s * (a["lo"] - a["m"])) for s in S]
+    _P5S.update(s=best(ins, 0.5), sh=best(rch, 0.25), sl=best(dip, 0.25),
+                inside=float(np.mean((a["m5"] >= a["q25"]) & (a["m5"] <= a["q75"]))),
+                reach=float(np.mean(a["h5"] >= a["hi"])), dip=float(np.mean(a["l5"] <= a["lo"])))
 
 
 def p5_grade(now):
