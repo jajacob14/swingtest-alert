@@ -1287,11 +1287,12 @@ def scalp_sub(L_, c, tk, sl):
     return out
 
 
-# 🪙 1¢ watch (research_penny.py, 2026-12-03): sides buyable at ≤1¢ almost never come back. Order-book ticks: the bid
-# reached 15¢ before the close 2.7% (crypto) / 2.3% (all 9) of the time vs 6.7% needed to break even at 1¢ → about −55-60%
-# per $. Commodities (minute data only) even rarer. Shown as a WATCH with the real odds, graded live — never a buy call.
-PENNY_TL = 6.0
-PENNY_ODDS = {"crypto": "~1 in 37", "crypto9": "~1 in 43"}.get(PROFILE, "~1 in 60 (rough)")
+# 🪙 1¢ watch (research_penny.py / research_penny2.py, 2026-12-03): a side at ≤1¢ at ANY point in the window — how often
+# its price bounces to 3/5/10/15/20¢ before the close (however it settles), by minutes left. Order-book ticks for crypto,
+# minute data for commodities (misses brief spikes, so low). Every target lost money on average (−45% to −90% per $), so
+# it's a WATCH with the real odds, graded live — never a buy call.
+PENNY_TL = 0.25
+_PN2 = load_json(f"{DIR}/penny2.json", {})
 PENNY_COLS = ("t", "c", "tk", "up", "px", "tl", "t1", "best", "won")   # penny_log.csv.gz layout (never change)
 
 
@@ -1306,7 +1307,7 @@ def penny_watch(L_, now):
         for x in L_.penny:
             if x["tk"] == tk and "won" not in x: x["best"] = round(max(x["best"], bk[0] if x["up"] else 1 - bk[1]), 3)
         tl = (t1 - now) / 60
-        if tl < PENNY_TL or any(x["tk"] == tk for x in L_.penny): continue
+        if tl < PENNY_TL or tl > 14.8 or any(x["tk"] == tk for x in L_.penny): continue
         for up in (True, False):
             ask = bk[1] if up else 1 - bk[0]
             if 0 < ask <= 0.01 + 1e-9:
@@ -1317,17 +1318,21 @@ def penny_watch(L_, now):
 def penny_txt(L_, tk):
     x = next((x for x in getattr(L_, "penny", []) if x["tk"] == tk), None)
     if not x: return ""
-    lv = (_LL.get("penny") or {}); rec = f" · live {lv['h']}/{lv['n']}" if lv.get("n") else ""
-    return (f"🪙 {'UP' if x['up'] else 'DOWN'} {cents(x['px'])} at {et(x['t'])} ({x['tl']:.0f} min left) · best {cents(x['best'])} · "
-            f"hits 15¢ {PENNY_ODDS}{rec} · watch only")
+    lv = (_LL.get("penny") or {}); rec = f" · live: 5¢ {lv['h5']}/{lv['n']}, 15¢ {lv['h']}/{lv['n']}" if lv.get("n") else ""
+    tl = x["tl"]; b = "0.25-1" if tl < 1 else "1-3" if tl < 3 else "3-6" if tl < 6 else "6-9"
+    r = (_PN2.get("t") or {}).get(b) or {}
+    odds = " · ".join(f"{k}¢ ~1 in {1 / r[k]:.0f}" for k in ("5", "10", "15") if r.get(k)) if r else ""
+    return (f"🪙 {'UP' if x['up'] else 'DOWN'} {cents(x['px'])} at {et(x['t'])} ({tl:.1f} min left) · best {cents(x['best'])}"
+            + (f" · bounce odds: {odds}{' (rough)' if _PN2.get('src') == 'minutes' else ''}" if odds else "") + f"{rec} · watch only")
 
 
 def penny_tally(L_):
     g = [x for x in getattr(L_, "penny", []) if "won" in x]
     if not g: return ""
     t = [x for x in g if x["t1"] > _today()]; w7 = [x for x in g if x["t1"] > time.time() - 7 * 86400]
-    h = lambda xs: sum(x["best"] >= 0.15 - 1e-9 for x in xs)
-    return f"🪙 1¢ watch: today {h(t)}/{len(t)} reached 15¢" + (f" · 7d {h(w7)}/{len(w7)}" if len(w7) > len(t) else "")
+    h = lambda xs, v: sum(x["best"] >= v - 1e-9 for x in xs)
+    return (f"🪙 1¢ watch today: {len(t)} · bounced to 5¢ {h(t, .05)} · 15¢ {h(t, .15)}"
+            + (f" · 7d {len(w7)}: 5¢ {h(w7, .05)} · 15¢ {h(w7, .15)}" if len(w7) > len(t) else ""))
 
 
 def spot_brief(c, strike=None):
@@ -1426,7 +1431,7 @@ def live_learn(force=False):
         d = read_gz(f"{DATA}/penny_log.csv.gz", list(PENNY_COLS))
         for k in ("t1", "best"): d[k] = pd.to_numeric(d[k], errors="coerce")
         d = d.dropna(subset=["t1", "best"]); d = d[d.t1 >= now - 30 * 86400]
-        _LL["penny"] = dict(n=int(len(d)), h=int((d.best >= 0.15 - 1e-9).sum())) if len(d) else {}
+        _LL["penny"] = dict(n=int(len(d)), h=int((d.best >= 0.15 - 1e-9).sum()), h5=int((d.best >= 0.05 - 1e-9).sum())) if len(d) else {}
     except Exception as e: print("live_learn penny:", e, flush=True)
     try:   # 🔐 locks: paused if the last 14 days of live locks (60+) lost money
         d = read_gz(f"{DATA}/lock_log.csv.gz", list(LOCK_COLS))
@@ -1957,7 +1962,7 @@ LEGEND = ("Key: ⭐ buy · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/�
           + "92% to hit / 70% ends DOWN = the bots' own tested chance this call or lean ends right (past calls with the same setup; else this market, price & time left over 2 weeks) — not Kalshi's price · 🧪 = the record behind it · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
           + ("🔐 LOCK = coin far past the strike late in the window: tested ~97% win, small profit per win, a loss costs ~25-30 wins · " if CRYPTO else "")
-          + "↳ 💸 under a market = that market's scalp read · 🪙 = a side hit 1¢ (watch only: rarely spikes to 15¢, loses on average) · "
+          + "↳ 💸 under a market = that market's scalp read · 🪙 = a side hit 1¢: how far it has bounced and the tested odds of 5/10/15¢ (watch only: loses on average) · "
           + "🐋$12k next to a call = whale money this window is on the same side · 🔮 next 5 min = where that side's price usually goes (half the time inside the range; 1 in 4 reaches / dips that far) · ↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
           + ("🎯 bounce: rare cheap side (top 1%) that has come back to win ~1 in 4-5 — hold to the close, small stake · " if CRYPTO else "") + "⏰ time pattern: this market/hour's side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~3 min (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
           + ("send 'all' (9 markets) or 'core' (5 coins) to this topic to switch channel" if CRYPTO else "limit only = wide spread"))
@@ -2497,7 +2502,7 @@ def results_c(L_, t1, rows, send=True):
               for x in L_.scalpc if not x.get("open") and int(round(x["t1"])) == int(t1)]
         L += [f"🎯 {x['c']} {'UP' if x['up'] else 'DOWN'} {cents(x['px'])} bounce {'✅ WON $1' if x['won'] else '❌'}" for x in getattr(L_, "bnc", []) if "won" in x and int(round(x["t1"])) == int(t1)]
         L += [f"🔐 {x['c']} {'UP' if x['up'] else 'DOWN'} {cents(x['px'])} lock {'✅' if x['won'] else '❌ flipped'}" for x in getattr(L_, "locks", []) if "won" in x and int(round(x["t1"])) == int(t1)]
-        L += [f"🪙 {x['c']} {'UP' if x['up'] else 'DOWN'} 1¢ watch: best {cents(x['best'])} {'✅ reached 15¢' if x['best'] >= 0.15 - 1e-9 else '· no spike'}" for x in getattr(L_, "penny", []) if "won" in x and int(round(x["t1"])) == int(t1)]
+        L += [f"🪙 {x['c']} {'UP' if x['up'] else 'DOWN'} 1¢ watch: bounced to {cents(x['best'])} {'✅' if x['best'] >= 0.05 - 1e-9 else '· no bounce'}" for x in getattr(L_, "penny", []) if "won" in x and int(round(x["t1"])) == int(t1)]
         L += [f"⏰ {x['c']} {'UP' if x['side'] else 'DOWN'} {cents(x['px'])} ({hr_txt(x['h'])} pattern) {'✅' if x['won'] else '❌'}" for x in L_.pat if "won" in x and int(round(x["t1"])) == int(t1)]
         tail = [line, lock_txt(L_), lean_line(L_), scalpc_txt(L_), pat_txt(L_)] + market_wl(L_) + ["", LEGEND]
         if not send: return n, k, L, [x for x in tail if x and x != LEGEND]   # bundled push adds the key once, at the bottom
