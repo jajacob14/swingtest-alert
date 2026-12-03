@@ -807,6 +807,20 @@ def events(now=None, hours=3):
 _NTFY = {"fails": 0, "t0": 0.0, "bail": False}
 
 
+def ntfy_fit(body, lim=3950):
+    """ntfy.sh refuses messages over 4,096 BYTES (emojis are 4 bytes each, so a 3,900-character cut wasn't enough and long
+    boards were dropped). Over the limit: the key goes first, then the 🧠 self-check lines, then lines from the bottom."""
+    if len(body.encode()) <= lim: return body
+    ls = [l for l in body.split("\n") if not l.startswith("Key:")]
+    if len("\n".join(ls).encode()) > lim: ls = [l for l in ls if not l.startswith("🧠")]
+    out, n = [], 0
+    for l in ls:
+        b = len(l.encode()) + 1
+        if n + b > lim - 8: out.append("…"); break
+        out.append(l); n += b
+    return "\n".join(out)
+
+
 def notify(title, body, priority="default", mkt=None):
     dot, tag, hexc = COLOR.get(mkt, ("⚪", "white_circle", 0x9E9E9E))
     if "🟩" in title: hexc = 0x2E7D32
@@ -814,14 +828,15 @@ def notify(title, body, priority="default", mkt=None):
     title = f"{dot} {title}" if mkt else title
     print(f"\n=== {title}\n{body}")
     if t := os.getenv("NTFY_TOPIC"):
-        j = {"topic": t, "title": title, "message": body, "priority": {"low": 2, "default": 3, "high": 4, "urgent": 5}[priority]}
+        j = {"topic": t, "title": title, "message": ntfy_fit(body), "priority": {"low": 2, "default": 3, "high": 4, "urgent": 5}[priority]}
         for attempt in (0, 1):   # ntfy.sh rate-limits by IP (shared GitHub runners): retry once, then flag the run to restart elsewhere
             try:
                 r = requests.post("https://ntfy.sh/", timeout=15, json=j)
-                if r.status_code == 429 and attempt == 0: time.sleep(4); continue
+                if (r.status_code == 429 or r.status_code >= 500) and attempt == 0: time.sleep(4); continue
                 r.raise_for_status(); _NTFY.update(fails=0); break
             except Exception as e:
                 print("ntfy failed:", e)
+                if attempt == 0 and not isinstance(e, requests.HTTPError): time.sleep(4); continue
                 if "429" in str(e):
                     now = time.time(); _NTFY["t0"] = _NTFY["t0"] if _NTFY["fails"] else now; _NTFY["fails"] += 1
                     if _NTFY["fails"] >= 3 and now - _NTFY["t0"] >= 60: _NTFY["bail"] = True

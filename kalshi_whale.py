@@ -2989,17 +2989,33 @@ def channel():
 _NTFY = {"fails": 0, "t0": 0.0, "bail": False}   # ntfy.sh rate-limits by IP; GitHub runners share IPs with other users
 
 
+def ntfy_fit(body, lim=3950):
+    """ntfy.sh refuses messages over 4,096 BYTES (emojis are 4 bytes each, so a 3,900-character cut wasn't enough and long
+    boards were dropped). Over the limit: the key goes first, then the 🧠 self-check lines, then lines from the bottom."""
+    if len(body.encode()) <= lim: return body
+    ls = [l for l in body.split("\n") if not l.startswith("Key:")]
+    if len("\n".join(ls).encode()) > lim: ls = [l for l in ls if not l.startswith("🧠")]
+    out, n = [], 0
+    for l in ls:
+        b = len(l.encode()) + 1
+        if n + b > lim - 8: out.append("…"); break
+        out.append(l); n += b
+    return "\n".join(out)
+
+
 def ntfy_post(j):
     """Send; on 429 retry once after a short pause. 3+ rejections over ≥60 s = this runner's IP is blocked: flag the run to
     end cleanly so the workflow chains a fresh run on a new runner (new IP) instead of silently dropping calls."""
     url = os.getenv("KW_NTFY_SERVER", "https://ntfy.sh").rstrip("/") + "/"
+    j = dict(j, message=ntfy_fit(j.get("message") or ""))
     for attempt in (0, 1):
         try:
             r = requests.post(url, json=j, timeout=15)
-            if r.status_code == 429 and attempt == 0: time.sleep(4); continue
+            if (r.status_code == 429 or r.status_code >= 500) and attempt == 0: time.sleep(4); continue   # rate limit / ntfy hiccup: retry once
             r.raise_for_status(); _NTFY.update(fails=0); return True
         except Exception as e:
             print("ntfy failed:", e, flush=True)
+            if attempt == 0 and not isinstance(e, requests.HTTPError): time.sleep(4); continue          # network blip: retry once
             if "429" in str(e):
                 now = time.time(); _NTFY["t0"] = _NTFY["t0"] if _NTFY["fails"] else now; _NTFY["fails"] += 1
                 if _NTFY["fails"] >= 3 and now - _NTFY["t0"] >= 60: _NTFY["bail"] = True
@@ -3018,7 +3034,7 @@ def notify(title, body, prio=3, click=None):
     if not t: return
     if noise and sum(x[1] for x in _PUSHED) >= E("KW_NOISE_PUSH", 70): print("  (noise budget used: not pushed)", flush=True); return
     if len(_PUSHED) >= E("KW_DAILY_PUSH", 240): print("  (daily ceiling: not pushed)", flush=True); return
-    j = {"topic": t, "title": title, "message": body[:3900], "priority": prio, **({"click": click} if click else {})}
+    j = {"topic": t, "title": title, "message": body, "priority": prio, **({"click": click} if click else {})}
     if ntfy_post(j): _PUSHED.append((now, noise))
 
 
