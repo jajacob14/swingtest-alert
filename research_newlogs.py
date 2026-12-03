@@ -1,0 +1,45 @@
+"""Read-only: the live record of the newest lines: 🔐 LOCK calls (lock_log), 🪙 1¢ watches (penny_log) and the 🔮 5-min
+forecast (p5_log), plus what the 🧠 self-check currently has switched off or tightened."""
+import time
+import numpy as np, pandas as pd, kalshi_whale as K
+P = lambda *a: print(*a, flush=True)
+fee = lambda a: np.ceil(7 * np.clip(a, .01, .99) * (1 - np.clip(a, .01, .99)) - 1e-9) / 100
+now = time.time()
+def num(d):
+    for c in d.columns:
+        if c not in ("c", "tk", "key"): d[c] = pd.to_numeric(d[c], errors="coerce")
+    return d
+def wl(w): return f"{int(w.sum())}-{int(len(w) - w.sum())}"
+
+L = num(K.read_gz(f"{K.DATA}/lock_log.csv.gz", list(K.LOCK_COLS))).dropna(subset=["won", "px"])
+P(f"== 🔐 LOCK ({K.PROFILE}) · {len(L)} graded")
+for nm, lo in (("24h", now - 86400), ("all", 0)):
+    x = L[L.t >= lo]
+    if len(x):
+        co = x.px + fee(x.px); pl = (x.won - co).sum()
+        P(f"  {nm}: {wl(x.won)} ({x.won.mean():.1%}) · paid {x.px.mean() * 100:.1f}¢ · P&L {pl * 100:+.0f}¢ per contract set (per $ {pl / co.sum():+.1%})")
+if len(L): P("  by coin: " + ", ".join(f"{c} {wl(g.won)} P&L {(g.won - g.px - fee(g.px)).sum() * 100:+.0f}¢" for c, g in L.groupby("c")))
+
+N = num(K.read_gz(f"{K.DATA}/penny_log.csv.gz", list(K.PENNY_COLS))).dropna(subset=["best"])
+P(f"\n== 🪙 1¢ watch ({K.PROFILE}) · {len(N)} graded")
+if len(N):
+    for t in (0.05, 0.10, 0.15, 0.20): P(f"  bounced to {t * 100:.0f}¢: {(N.best >= t - 1e-9).sum()} of {len(N)} ({(N.best >= t - 1e-9).mean():.1%})")
+    P(f"  by time left: " + ", ".join(f"{k}: {len(g)} · 10¢ {(g.best >= .1 - 1e-9).mean():.0%}" for k, g in N.groupby(pd.cut(N.tl, [0, 1, 3, 6, 9, 15]), observed=True)))
+
+F = num(K.read_gz(f"{K.DATA}/p5_log.csv.gz", list(K.P5_COLS))).dropna(subset=["m5", "q25", "q75"])
+P(f"\n== 🔮 5-min forecast ({K.PROFILE}) · {len(F)} graded")
+if len(F):
+    F["inside"] = (F.m5 >= F.q25 - 1e-9) & (F.m5 <= F.q75 + 1e-9)
+    F["reach"] = F.h5 >= F.hi - 1e-9; F["dip"] = F.l5 <= F.lo + 1e-9
+    F["err"] = (F.m5 - F.q50).abs(); F["naive"] = (F.m5 - F.m).abs()
+    P(f"  ended inside the middle band: {F.inside.mean():.1%} (aim 50%) · reached the high: {F.reach.mean():.1%} · dipped to the low: {F.dip.mean():.1%}")
+    P(f"  typical miss {F.err.median() * 100:.1f}¢ vs 'no change' {F.naive.median() * 100:.1f}¢")
+    P("  by market: " + ", ".join(f"{c} {g.inside.mean():.0%} (n {len(g)})" for c, g in F.groupby("c")))
+
+K.live_learn(force=True)
+P(f"\n== 🧠 self-check now")
+for k, v in K._LL.get("calls", {}).items(): P(f"  ⭐ {k}: {v}")
+for k, v in K._LL.get("scalp", {}).items(): P(f"  💸 {k}: {v}")
+P("  ⏰ muted: " + (", ".join(k for k, v in K._LL.get("pat", {}).items() if v.get("off")) or "none"))
+P(f"  🔐 {K._LL.get('lock')} · 🪙 {K._LL.get('penny')}")
+for l in K.learn_txt(): P("  " + l)
