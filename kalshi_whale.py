@@ -331,7 +331,7 @@ def harvest():
     out = pd.concat([read_gz(f"{DATA}/c_whales.csv.gz")] + wh, ignore_index=True) if wh else read_gz(f"{DATA}/c_whales.csv.gz")
     if len(out): out.drop_duplicates(["t", "tk", "sd"]).to_csv(f"{DATA}/c_whales.csv.gz", index=False, compression="gzip")
     for p in glob.glob(f"{DATA}/*"):
-        if not os.path.basename(p).startswith(("k15_", "c_whales", "meta", "state", "live_preds", "spot_", "flow_log", "scalp_log", "ticks", "calls_log", "scalp_calls", "pat_log", "bounce_log", "p5_log", "path5_live", "lock_log")): os.remove(p)
+        if not os.path.basename(p).startswith(("k15_", "c_whales", "meta", "state", "live_preds", "spot_", "flow_log", "scalp_log", "ticks", "calls_log", "scalp_calls", "pat_log", "bounce_log", "p5_log", "path5_live", "lock_log", "penny_log")): os.remove(p)
     print(f"HARVEST: {len(out)} commodity whale events kept · {n_marks} commodity snapshots seen", flush=True)
     return out
 
@@ -815,6 +815,7 @@ class Live:
         self.scalps = st.get("scalps", [])        # scalp alerts: entry, best price traded since, outcome at the close
         self.bnc = st.get("bnc", [])              # 🎯 deep-bounce picks (crypto): held to the close, graded at settlement
         self.locks = st.get("locks", [])          # 🔐 later-half locks (crypto): held to the close, graded at settlement
+        self.penny = st.get("penny", [])          # 🪙 1¢ sides (watch only): best price reached before the close, graded
         self.pat = st.get("pat", [])              # ⏰ time-pattern picks: graded at settlement, tallied separately
         self.lw = st.get("lw", [])                # lean record per window: [t1, market, right] (right only if EVERY lean shown was right)
         self.scalpc = st.get("scalpc", [])        # 💸 scalp CALLS shown to the user (graded: did it pop +10¢ within 5 min)
@@ -934,7 +935,8 @@ class Live:
                     lw=[x for x in self.lw if x[0] > time.time() - 7 * 86400],
                     pat=[x for x in self.pat if x["t1"] > time.time() - 7 * 86400],
                     bnc=[x for x in self.bnc if x["t1"] > time.time() - 7 * 86400],
-                    locks=[x for x in self.locks if x["t1"] > time.time() - 7 * 86400])
+                    locks=[x for x in self.locks if x["t1"] > time.time() - 7 * 86400],
+                    penny=[x for x in self.penny if x["t1"] > time.time() - 7 * 86400])
 
 
 # ---------------- live: 15-min predictions ----------------
@@ -1275,6 +1277,59 @@ def spike_read(L_, R, c, q, tk):
 SCALP_HEAD = "━━ 💸 SCALPS (separate from calls) ━━"
 
 
+def scalp_sub(L_, c, tk, sl):
+    """The market's scalp line(s), shown right under its call: 💸 / 🎯 / ⚠️ / ⚡ / ➖, then the 🪙 1¢ watch if any."""
+    out = []
+    if sl:
+        out.append("   ↳ " + sl.replace(f"💸 {c} ", "💸 SCALP ", 1).replace(f"🎯 {c} ", "🎯 ", 1).replace(f"⚠️ {c} late pop", "⚠️ late pop", 1)
+                   .replace(f" {c} · ", " scalp: ", 1))
+    if (pt := penny_txt(L_, tk)): out.append("   ↳ " + pt)
+    return out
+
+
+# 🪙 1¢ watch (research_penny.py, 2026-12-03): sides buyable at ≤1¢ almost never come back. Order-book ticks: the bid
+# reached 15¢ before the close 2.7% (crypto) / 2.3% (all 9) of the time vs 6.7% needed to break even at 1¢ → about −55-60%
+# per $. Commodities (minute data only) even rarer. Shown as a WATCH with the real odds, graded live — never a buy call.
+PENNY_TL = 6.0
+PENNY_ODDS = {"crypto": "~1 in 37", "crypto9": "~1 in 43"}.get(PROFILE, "~1 in 60 (rough)")
+PENNY_COLS = ("t", "c", "tk", "up", "px", "tl", "t1", "best", "won")   # penny_log.csv.gz layout (never change)
+
+
+def penny_watch(L_, now):
+    """Every loop: track the best price each watched 1¢ side reaches; start watching a side the first time it's ≤1¢ with
+    6+ min left (one per window)."""
+    for tk, sh in list(L_.shown.items()):
+        c, t1 = sh.get("c"), sh.get("t1", 0)
+        if not c or now >= t1: continue
+        bk = live_book(tk)
+        if not bk: continue
+        for x in L_.penny:
+            if x["tk"] == tk and "won" not in x: x["best"] = round(max(x["best"], bk[0] if x["up"] else 1 - bk[1]), 3)
+        tl = (t1 - now) / 60
+        if tl < PENNY_TL or any(x["tk"] == tk for x in L_.penny): continue
+        for up in (True, False):
+            ask = bk[1] if up else 1 - bk[0]
+            if 0 < ask <= 0.01 + 1e-9:
+                L_.penny.append(dict(t=round(now), c=c, tk=tk, up=up, px=round(ask, 2), tl=round(tl, 1), t1=t1, best=round(bk[0] if up else 1 - bk[1], 3)))
+                break
+
+
+def penny_txt(L_, tk):
+    x = next((x for x in getattr(L_, "penny", []) if x["tk"] == tk), None)
+    if not x: return ""
+    lv = (_LL.get("penny") or {}); rec = f" · live {lv['h']}/{lv['n']}" if lv.get("n") else ""
+    return (f"🪙 {'UP' if x['up'] else 'DOWN'} {cents(x['px'])} at {et(x['t'])} ({x['tl']:.0f} min left) · best {cents(x['best'])} · "
+            f"hits 15¢ {PENNY_ODDS}{rec} · watch only")
+
+
+def penny_tally(L_):
+    g = [x for x in getattr(L_, "penny", []) if "won" in x]
+    if not g: return ""
+    t = [x for x in g if x["t1"] > _today()]; w7 = [x for x in g if x["t1"] > time.time() - 7 * 86400]
+    h = lambda xs: sum(x["best"] >= 0.15 - 1e-9 for x in xs)
+    return f"🪙 1¢ watch: today {h(t)}/{len(t)} reached 15¢" + (f" · 7d {h(w7)}/{len(w7)}" if len(w7) > len(t) else "")
+
+
 def spot_brief(c, strike=None):
     """'$61,461 (+$61 vs target)' — live Coinbase price and distance to the price it must beat."""
     S = _SPOT.get(c) or {}; now = time.time(); live = _LSPOT.get(c)
@@ -1367,6 +1422,12 @@ def live_learn(force=False):
                           off=bool(len(g7) >= 10 and g7.hit.mean() < 0.35))
         _LL["scalp"] = out
     except Exception as e: print("live_learn scalps:", e, flush=True)
+    try:   # 🪙 1¢ watch: live record (how many reached 15¢)
+        d = read_gz(f"{DATA}/penny_log.csv.gz", list(PENNY_COLS))
+        for k in ("t1", "best"): d[k] = pd.to_numeric(d[k], errors="coerce")
+        d = d.dropna(subset=["t1", "best"]); d = d[d.t1 >= now - 30 * 86400]
+        _LL["penny"] = dict(n=int(len(d)), h=int((d.best >= 0.15 - 1e-9).sum())) if len(d) else {}
+    except Exception as e: print("live_learn penny:", e, flush=True)
     try:   # 🔐 locks: paused if the last 14 days of live locks (60+) lost money
         d = read_gz(f"{DATA}/lock_log.csv.gz", list(LOCK_COLS))
         for k in ("t1", "px", "won"): d[k] = pd.to_numeric(d[k], errors="coerce")
@@ -1896,6 +1957,7 @@ LEGEND = ("Key: ⭐ buy · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/�
           + "92% to hit / 70% ends DOWN = the bots' own tested chance this call or lean ends right (past calls with the same setup; else this market, price & time left over 2 weeks) — not Kalshi's price · 🧪 = the record behind it · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
           + ("🔐 LOCK = coin far past the strike late in the window: tested ~97% win, small profit per win, a loss costs ~25-30 wins · " if CRYPTO else "")
+          + "↳ 💸 under a market = that market's scalp read · 🪙 = a side hit 1¢ (watch only: rarely spikes to 15¢, loses on average) · "
           + "🐋$12k next to a call = whale money this window is on the same side · 🔮 next 5 min = where that side's price usually goes (half the time inside the range; 1 in 4 reaches / dips that far) · ↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
           + ("🎯 bounce: rare cheap side (top 1%) that has come back to win ~1 in 4-5 — hold to the close, small stake · " if CRYPTO else "") + "⏰ time pattern: this market/hour's side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~3 min (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
           + ("send 'all' (9 markets) or 'core' (5 coins) to this topic to switch channel" if CRYPTO else "limit only = wide spread"))
@@ -1972,7 +2034,7 @@ def pat_txt(L_):
 def scoreboard(L_):
     """The report tallies, on every call sheet: calls, leans, scalps, per-market W/L."""
     _, line = wl_line(L_)
-    out = [x for x in [line, lock_txt(L_), lean_line(L_), scalpc_txt(L_), bnc_txt(L_), pat_txt(L_)] + market_wl(L_) + learn_txt() if x]
+    out = [x for x in [line, lock_txt(L_), lean_line(L_), scalpc_txt(L_), bnc_txt(L_), pat_txt(L_), penny_tally(L_)] + market_wl(L_) + learn_txt() if x]
     return ["━━ 📊 Scorecard ━━"] + out if out else []
 
 
@@ -2121,7 +2183,7 @@ def board_c(L_, R, preds, b, closed=(), res=None):
             if SELECT and CRYPTO and q.get("tk"):
                 sh_ = L_.shown[q["tk"]]
                 if ev0 == "new" or sh_.get("first"): strong.append(f"{c} {d}")
-                blk, scr = coin_block(L_, R, c, p, mid, q, ev0, sh_); rows += blk; swb.append(scr); flow_of(L_, c, q.get("tk")); continue
+                blk, scr = coin_block(L_, R, c, p, mid, q, ev0, sh_); rows += blk + scalp_sub(L_, c, q.get("tk"), scr); swb.append(scr); flow_of(L_, c, q.get("tk")); continue
             if SELECT:
                 txt, kind = sel_row(c, ev0, L_.shown[q["tk"]], p, mid, q, L_) if q.get("tk") else (None, "none")
                 if kind == "call": strong.append(f"{c} {d}")
@@ -2132,7 +2194,8 @@ def board_c(L_, R, preds, b, closed=(), res=None):
                 else: rows.append(f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + gated_txt(L_.shown.get(q.get("tk")) or {}, p, mid, q["tl"], c))
                 if (pn := pattern_note(L_, c, q, q.get("tk"))): rows.append("   ↳ " + pn)
                 if (pb := path5_txt(c, q.get("tk"), q, ((L_.shown.get(q.get("tk")) or {}).get("first") or {}).get("up", p >= 0.5))): rows.append("   ↳ " + pb)
-                if (sl := scalp_row(L_, R, c, q, q.get("tk"))): swb.append(sl)
+                sl = scalp_row(L_, R, c, q, q.get("tk")); rows += scalp_sub(L_, c, q.get("tk"), sl)
+                if sl: swb.append(sl)
                 if txt and (fn := flow_note(flow_of(L_, c, q.get("tk")), up)): rows.append(fn)
                 elif not txt: flow_of(L_, c, q.get("tk"))
                 continue
@@ -2150,7 +2213,7 @@ def board_c(L_, R, preds, b, closed=(), res=None):
         [f"🎯 Last window {et(b - 1800)}–{et(b - 900)}: " + (f"{R_[0]}/{R_[1]} {'calls ' if SELECT else ''}right" if R_[1] else "no calls")] + R_[2] + [""] + R_[3] + ["", f"━━ ⏱ {et(b)} window ━━"]
     pass
     if nob: rows.append("🚫 Don't buy: " + ", ".join(nob))
-    rows = scalp_first(swb) + ([hb] if (hb := holiday_banner()) else []) + rows
+    rows = ([hb] if (hb := holiday_banner()) else []) + rows     # each market's 💸 scalp line sits under its call
     if closed: rows.append("Closed: " + ", ".join(closed))
     tail = [(f"⭐ CALL = ≥{STRONG:.0%} sure (backtest ~87% right, ~92% at the final call) · ⏸ = under {STRONG:.0%}, no call · " if SELECT else
              f"⭐ ≥{STRONG:.0%} sure (~87% right) · 🔹 {TOSS:.0%}-{STRONG:.0%} · ⚪ toss-up · " if TIERS else "% = chance it settles that way · ")
@@ -2354,7 +2417,7 @@ def update9_c(L_, R, upd, b):
                 if f: calls.append(f"{c} {'UP' if f['up'] else 'DOWN'}")
                 if ev_ == "new": newc.append(f"{c} {d}{'🐋' if whale_tag(L_, q.get('tk'), up) else ''} ≤{cents(bpx)}"); link = link or f"{WEB}/{K15[c].lower()}"; nch += 1
                 if ev_ in ("flip", "against"): nflip += 1
-                blk, scr = coin_block(L_, R, c, p, mid, q, ev_, sh); rows += blk; swl.append(scr); continue
+                blk, scr = coin_block(L_, R, c, p, mid, q, ev_, sh); rows += blk + scalp_sub(L_, c, q.get("tk"), scr); swl.append(scr); continue
             txt, kind = sel_row(c, ev_, sh, p, mid, q, L_)
             if f: calls.append(f"{c} {'UP' if f['up'] else 'DOWN'}")
             if ev_ == "new":
@@ -2364,7 +2427,8 @@ def update9_c(L_, R, upd, b):
             else: rows.append(f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + trend_txt(sh, p, mid) + gated_txt(sh, p, mid, q["tl"], c))
             if (pn := pattern_note(L_, c, q, q.get("tk"))): rows.append("   ↳ " + pn)
             if (pb := path5_txt(c, q.get("tk"), q, (sh.get("first") or {}).get("up", p >= 0.5))): rows.append("   ↳ " + pb)
-            if (sl := scalp_row(L_, R, c, q, q.get("tk"))): swl.append(sl)
+            sl = scalp_row(L_, R, c, q, q.get("tk")); rows += scalp_sub(L_, c, q.get("tk"), sl)
+            if sl: swl.append(sl)
             if go and not go0: rows.append(f"🟢 {c} now BET ≤ {cents(ask)}")
             continue
         if flip:
@@ -2375,7 +2439,7 @@ def update9_c(L_, R, upd, b):
         else: same.append(f"{c} {d} {ps:.0%}")
     if not rows and not same: return
     if same: rows.append(("🚫 Don't buy: " if SELECT else "Same: ") + (", " if SELECT else " · ").join(same))
-    rows = scalp_first(swl) + ([hb] if (hb := holiday_banner()) else []) + rows
+    rows = ([hb] if (hb := holiday_banner()) else []) + rows     # each market's 💸 scalp line sits under its call
     m = f"{round(left)} min left" if left is not None else ""
     if SELECT:
         head = ("🔒 " + ", ".join(calls)) if calls else "don't buy yet"
@@ -2433,6 +2497,7 @@ def results_c(L_, t1, rows, send=True):
               for x in L_.scalpc if not x.get("open") and int(round(x["t1"])) == int(t1)]
         L += [f"🎯 {x['c']} {'UP' if x['up'] else 'DOWN'} {cents(x['px'])} bounce {'✅ WON $1' if x['won'] else '❌'}" for x in getattr(L_, "bnc", []) if "won" in x and int(round(x["t1"])) == int(t1)]
         L += [f"🔐 {x['c']} {'UP' if x['up'] else 'DOWN'} {cents(x['px'])} lock {'✅' if x['won'] else '❌ flipped'}" for x in getattr(L_, "locks", []) if "won" in x and int(round(x["t1"])) == int(t1)]
+        L += [f"🪙 {x['c']} {'UP' if x['up'] else 'DOWN'} 1¢ watch: best {cents(x['best'])} {'✅ reached 15¢' if x['best'] >= 0.15 - 1e-9 else '· no spike'}" for x in getattr(L_, "penny", []) if "won" in x and int(round(x["t1"])) == int(t1)]
         L += [f"⏰ {x['c']} {'UP' if x['side'] else 'DOWN'} {cents(x['px'])} ({hr_txt(x['h'])} pattern) {'✅' if x['won'] else '❌'}" for x in L_.pat if "won" in x and int(round(x["t1"])) == int(t1)]
         tail = [line, lock_txt(L_), lean_line(L_), scalpc_txt(L_), pat_txt(L_)] + market_wl(L_) + ["", LEGEND]
         if not send: return n, k, L, [x for x in tail if x and x != LEGEND]   # bundled push adds the key once, at the bottom
@@ -2518,7 +2583,7 @@ def final_c(L_, R, fin, b):
             f = L_.shown[tk].get("first")
             if f: strong.append(f"{c} {'UP' if f['up'] else 'DOWN'}" + (" 🚨" if ev_ in ("flip", "against") else ""))
             if ev_ == "new": newf.append(f"{c} {d}{'🐋' if whale_tag(L_, tk, up) else ''} ≤{cents(bpx)}")
-            blk, scr = coin_block(L_, R, c, p, mid, q, ev_, L_.shown[tk]); rows += blk; swf.append(scr); continue
+            blk, scr = coin_block(L_, R, c, p, mid, q, ev_, L_.shown[tk]); rows += blk + scalp_sub(L_, c, tk, scr); swf.append(scr); continue
         if SELECT:
             txt, kind = sel_row(c, ev_, L_.shown[tk], p, mid, q, L_); f = L_.shown[tk].get("first")
             if ev_ == "new":
@@ -2526,13 +2591,14 @@ def final_c(L_, R, fin, b):
             if f: strong.append(f"{c} {'UP' if f['up'] else 'DOWN'}" + (" 🚨" if kind == "warn" else ""))
             tr = trend_txt(L_.shown[tk], p, mid)
             rows.append(with_trend(txt, tr) if txt else f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + tr + gated_txt(L_.shown[tk], p, mid, q["tl"], c))
-            if (sl := scalp_row(L_, R, c, q, tk, final=True)): swf.append(sl)
+            sl = scalp_row(L_, R, c, q, tk, final=True); rows += scalp_sub(L_, c, tk, sl)
+            if sl: swf.append(sl)
             if (fn := flow_note(flow_of(L_, c, tk), up)): rows.append(fn)
             continue
         rows.append(f"{mark(ps)} {c} {d} {ps:.0%} · K {kp:.0%} {arrow(q, up)}" + (" · toss-up" if TIERS and ps < TOSS else "") + ch)
         if (fn := flow_note(flow_of(L_, c, tk), up)): rows.append(fn)
     if not rows: return
-    rows = scalp_first(swf) + ([hb] if (hb := holiday_banner()) else []) + rows
+    rows = ([hb] if (hb := holiday_banner()) else []) + rows     # each market's 💸 scalp line sits under its call
     rec, line = wl_line(L_); u5 = u5_txt(L_)
     tail = scoreboard(L_) if SELECT else [x for x in ((f"Final calls today: {u5}" if u5 else ""), line) if x]
     pick = (("🔒 " if SELECT else "⭐ ") + ", ".join(strong)) if strong else ("don't buy" if SELECT else "no strong picks")
@@ -2674,7 +2740,7 @@ def live():
                     x.update(open=False, hit=int(x["best"] >= x["tgt"] - 1e-9)); fl = f"{DATA}/scalp_calls.csv.gz"; os.makedirs(DATA, exist_ok=True)
                     pd.DataFrame([{k_: x.get(k_) for k_ in SCALP_LOG_COLS}]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")  # fixed columns (an extra field broke the CSV on 2026-12-01)
             vol_watch(L_, now)
-            live_scalps(L_, now); live_bounces(L_, now); live_locks(L_, now)
+            live_scalps(L_, now); live_bounces(L_, now); live_locks(L_, now); penny_watch(L_, now)
             for tk_, sh_ in L_.shown.items():   # best price each locked call's side was sellable at after the call (take-profit check)
                 f_ = sh_.get("first")
                 if f_ and f_.get("best") is not None and now < sh_.get("t1", 0):
@@ -2831,6 +2897,10 @@ def settle(L_):
         res = (get(f"/markets/{tk}").get("market") or {}).get("result")
         if res not in ("yes", "no"): continue
         up = res == "yes"
+        for x in getattr(L_, "penny", []):
+            if x["tk"] == tk and "won" not in x:
+                x["won"] = int(x["up"] == up); fl = f"{DATA}/penny_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
+                pd.DataFrame([{k_: x.get(k_) for k_ in PENNY_COLS}]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
         for x in getattr(L_, "locks", []):
             if x["tk"] == tk and "won" not in x:
                 x["won"] = int(x["up"] == up); fl = f"{DATA}/lock_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
