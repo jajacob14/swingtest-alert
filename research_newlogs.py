@@ -35,6 +35,12 @@ if len(F):
     P(f"  ended inside the middle band: {F.inside.mean():.1%} (aim 50%) · reached the high: {F.reach.mean():.1%} · dipped to the low: {F.dip.mean():.1%}")
     P(f"  typical miss {F.err.median() * 100:.1f}¢ vs 'no change' {F.naive.median() * 100:.1f}¢")
     P("  by market: " + ", ".join(f"{c} {g.inside.mean():.0%} (n {len(g)})" for c, g in F.groupby("c")))
+    G = F.tail(600); half = ((G.q75 - G.q25) / 2).clip(lower=0.01); s = float(np.clip(((G.m5 - G.q50).abs() / half).median(), 0.6, 1.8))
+    a, b = G.q50 - s * (G.q50 - G.q25), G.q50 + s * (G.q75 - G.q50); hi, lo = G.m + s * (G.hi - G.m), G.m + s * (G.lo - G.m)
+    P(f"  as shown (live width ×{s:.2f}, last {len(G)}): inside {((G.m5 >= a) & (G.m5 <= b)).mean():.1%} · reached high {(G.h5 >= hi).mean():.1%} · dipped low {(G.l5 <= lo).mean():.1%} (aim 50/25/25)")
+    P(f"  drift: median actual − forecast middle {(F.m5 - F.q50).median() * 100:+.1f}¢ · actual − start {(F.m5 - F.m).median() * 100:+.1f}¢ · ended above middle {(F.m5 > F.q50).mean():.0%}")
+    F["grp"] = F.key.str.split("|").str[0] + "|" + F.key.str.split("|").str[2]
+    for k, g in F.groupby("grp"): P(f"    {k}: n {len(g)} · inside {g.inside.mean():.0%} · high {g.reach.mean():.0%} · low {g.dip.mean():.0%} · miss/half-range {((g.m5 - g.q50).abs() / ((g.q75 - g.q25) / 2).clip(lower=.01)).median():.2f}")
 
 K.live_learn(force=True)
 P(f"\n== 🧠 self-check now")
