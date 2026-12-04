@@ -1138,7 +1138,7 @@ def tick_prob(c, tk, t1):
     h = _BH.get(tk); now = time.time()
     if not _SCT or not h or len(h) < 10 or now - h[-1][0] > 8 or not t1: return None
     ts, yb, ya, qb, qa = h[-1]; up = ya <= 1 - yb; ask = ya if up else 1 - yb; tl = (t1 - ts) / 60
-    if not (0.03 <= ask <= 0.35) or not 1 <= tl <= 14: return None
+    if not (0.03 <= ask <= 0.35) or not _SCT.get("TLMIN", 1) <= tl <= 14: return None
     s = 1 if up else -1; mids = [(x[0], (x[1] + x[2]) / 2) for x in h]; m0 = mids[-1][1]
     def back(sec):
         j = next(((t, m) for t, m in mids if t >= ts - sec), None)
@@ -1152,6 +1152,11 @@ def tick_prob(c, tk, t1):
         return float(math.log(sp[-1][1] / j[1]) * 1e4 * s) if j and j[0] < sp[-1][0] and j[1] > 0 else 0.0
     x = dict(ask=ask, tl=tl, spread=ya - yb, d10=back(10), d30=back(30), d60=back(60), d120=back(120), churn=churn, imb=imb,
              s10=sret(10), s30=sret(30), s60=sret(60))
+    if "HB" in _SCT:   # 2026-12-04 model (research_scalp3.py): + 5-s move, bounce shape, time of day, minutes-left / price buckets, market
+        w5 = [m * s + (0 if up else 1) for t, m in mids if t >= ts - 300]; hr = datetime.fromtimestamp(ts, ET).hour
+        x.update(d5=back(5), fall5=max(w5) - w5[-1], rise5=w5[-1] - min(w5), hs=math.sin(2 * math.pi * hr / 24), hc=math.cos(2 * math.pi * hr / 24))
+        x.update({f"h{a}": float(a <= hr < b) for a, b in _SCT["HB"]}); x.update({f"t{a}": float(a <= tl < b) for a, b in _SCT["TB"]})
+        x.update({f"p{int(a * 100)}": float(a <= ask < b) for a, b in _SCT["PB"]}); x.update({f"m_{m}": float(m == c) for m in COMMS})
     z = np.clip((np.array([x[f] for f in _SCT["F"]], float) - np.array(_SCT["mu"])) / np.array(_SCT["sd"]), -6, 6)
     return float(sig(_SCT["w"][0] + z @ np.array(_SCT["w"][1:]))), up, ask, tl
 
@@ -1165,7 +1170,8 @@ def tick_scalp(L_, c, tk, t1):
     if not r or r[0] < _SCT.get("T", 0.70) + ll.get("bump", 0.0): return ""
     p, up, ask, tl = r; now = time.time(); until = min(now + _SCT.get("H", 180), t1 - 15); tg = round(min(ask + 0.10, 0.99), 2)
     L_.scalpc.append(dict(t=now, c=c, tk=tk, up=up, entry=round(ask, 2), tgt=tg, p=round(p, 3), t1=t1, until=until, best=round(ask, 2), open=True, m="tick"))
-    ps = float(np.clip(p + ll.get("adj", 0.0), 0.05, 0.95))                # shown chance corrected by the live record
+    # shown chance = how often calls like this ACTUALLY popped on unseen days (the model's own % ran ~8 pts high), corrected by the live record
+    ps = float(np.clip((_SCT.get("rec") or p) + ll.get("adj", 0.0), 0.05, 0.95))
     return f"💸 SCALP {c} {'UP' if up else 'DOWN'} ≤{cents(ask)} → sell {cents(tg)} by {et(until, '%-I:%M:%S%p')} (~{ps:.0%} pop{' 🧠' if ll.get('adj') else ''})"
 
 
@@ -1178,7 +1184,8 @@ def live_scalps(L_, now):
         short = [ln.replace("💸 SCALP ", "").split(" → ")[0] for ln in lines]
         notify("💸 SCALP NOW " + ", ".join(short), "\n".join(ln.replace("💸 SCALP ", "💸 ") for ln in lines) +
                "\nBuy, then set a LIMIT sell at the target right away; if it hasn't filled by the time shown, sell at the bid.\n"
-               "Tested: calls like this popped ~63% within 3 min (median ~25 s), but scalps still lose on average (~-19% per $): small size.", 4)
+               f"Tested on unseen days: calls like this popped ~{_SCT.get('rec', 0.63):.0%} within {_SCT.get('H', 180) // 60} min, but scalps still lose on average "
+               f"({_SCT.get('pl', -0.19):+.0%} per $): small size.", 4)
 
 
 def scalp_call(L_, R, c, q, tk):  # noqa
@@ -1573,8 +1580,8 @@ def live_learn(force=False):
     try:
         d = read_gz(f"{DATA}/pat_log.csv.gz", ["t1", "c", "h", "won"])
         for k in ("t1", "h", "won"): d[k] = pd.to_numeric(d[k], errors="coerce")
-        d = d.dropna(subset=["t1", "h", "won"]); d = d[d.t1 >= now - 30 * 86400]
-        _LL["pat"] = {f"{m}|{int(h)}": dict(n=len(g), rec=_wl(g.won), off=bool(len(g) >= 8 and g.won.mean() < 0.45))
+        d = d.dropna(subset=["t1", "h", "won"]); d = d[d.t1 >= max(now - 30 * 86400, PAT_V2)]      # confirmed-rule picks only
+        _LL["pat"] = {f"{m}|{int(h)}": dict(n=len(g), rec=_wl(g.won), off=bool(len(g) >= 10 and g.won.mean() < 0.65))   # tested 81-91%
                       for (m, h), g in d.groupby(["c", "h"])}
     except Exception as e: print("live_learn patterns:", e, flush=True)
     try:   # leans: up ~ σ(a + logit(Kalshi) + b·(logit(model) − logit(Kalshi))), pulled toward a=0, b=1 (trust the model as built)
@@ -2174,7 +2181,7 @@ LEGEND = ("Key: ⭐ buy" + (" (first check-in a side is ≥80% on the model and 
              "✅ guard = one sits between the price and the strike, so the price must break it to flip · " if CRYPTO else "")
           + "↳ 💸 under a market = that market's scalp read · 🪙 = a side hit 1¢: how far it has bounced and the tested odds of 5/10/15¢ (watch only: loses on average) · "
           + "🐋$12k next to a call = whale money this window is on the same side · 🔮 next 5 min = where that side's price usually goes (half the time inside the range; 1 in 4 reaches / dips that far) · ↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
-          + ("🎯 bounce: rare cheap side (top 1%) that has come back to win ~1 in 4-5 — hold to the close, small stake · " if CRYPTO else "") + "⏰ time pattern: this market/hour's side has beaten its price in 3 months of tests (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~3 min (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
+          + ("🎯 bounce: rare cheap side (top 1%) that has come back to win ~1 in 4-5 — hold to the close, small stake · " if CRYPTO else "") + "⏰ time pattern: in this hour, once the pattern's side already leads AND is moving its way (checked at the ~11-min check-in), it won 81-91% in 3 months of tests — only then is it a ⏰ pick (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~3 min (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
           + ("send 'all' (9 markets) or 'core' (5 coins) to this topic to switch channel" if CRYPTO else "limit only = wide spread"))
 
 
@@ -2208,14 +2215,17 @@ def with_trend(txt, tr):
 # ⏰ time patterns (research_timepat.py, 2026-11-27, 101 days, split old 70% / new 30% of days): the DOWN side at
 # ~12 min left won more often than Kalshi priced it, in BOTH halves, and buying it at the ask + fee made money in both.
 # Picked on the same data, so they are tracked live as their own ⏰ tally (not ⭐ calls) to prove themselves.
-PATTERNS = ([dict(m=("BTC",), h=9, w="57-58%", px=50, n=265, roi="+11-14%", wd=True)] if CRYPTO else       # weekdays only (US open): weekends +2% (2026-11-29)
-            [dict(m=("PLATINUM",), h=2, w="59-60%", px=53, n=189, roi="+9%"), dict(m=("PLATINUM",), h=19, w="60-61%", px=52, n=193, roi="+8-16%"),
-             # re-added 2026-12-04: passes both halves again (DOWN edge -8/-15 pts) + trading test (+9.5% / +18.4%)
-             dict(m=("PALLADIUM",), h=10, w="54-68%", px=52, n=170, roi="+9-18%")])
-# WTI 8 PM removed 2026-11-27, PALLADIUM 9 AM removed 2026-11-30: no longer pass both halves.
-# Removed 2026-12-04 under the ≥30-live-picks rule: crypto ETH/SOL/XRP/DOGE 9 AM (live 21-35, −132¢; no longer passes
-# both halves on its own) and commodity 5 PM UP (live 16-17, −84¢, although research still passes +3.8% / +3.3%).
-PAT_MAXPX = 0.60     # the edge was measured near even money: skip once DOWN already costs more than this
+# 2026-12-04 (user: pattern picks felt like coin flips). research_pat3.py, 101 crypto / 87 commodity days, older 60% vs
+# newer 40% of days: the time pattern alone wins only ~55-61% (its edge was buying near 50¢). Picking ONLY when Kalshi
+# already leans the pattern's way (side ≥50¢) AND it moved that way over the last 3 min, at ~10 min left, won 81-91%
+# in BOTH halves and still beat the price after fees. So a ⏰ pick now needs that confirmation (checked once, at the ~11-min check-in: the 10-min-left rows are the ones that passed for every pattern).
+PATTERNS = ([dict(m=("BTC", "ETH", "SOL", "XRP", "DOGE"), h=9, w="81%", px=76, n=375, roi="+5%", wd=True)] if CRYPTO else       # weekdays only
+            [dict(m=("PLATINUM",), h=2, w="85%", px=74, n=95, roi="+12-15%"), dict(m=("PLATINUM",), h=19, w="87-91%", px=75, n=74, roi="+12-20%"),
+             dict(m=("PALLADIUM",), h=10, w="85-87%", px=76, n=81, roi="+9-16%")])
+# History: WTI 8 PM removed 2026-11-27, PALLADIUM 9 AM 2026-11-30; commodity 5 PM UP removed 2026-12-04 (live 16-17 and no
+# confirmed version passed both halves).
+PAT_MAXPX = CALL_MAXP if CRYPTO else 0.90   # confirmed picks cost ~70-85¢; never above the call price cap
+PAT_V2 = 1796428800   # 2026-12-05 00:00 UTC (7 PM ET Dec 4): picks before this used the old unconfirmed rule (kept out of the 🧠 check and tallies)
 
 
 def hr_txt(h): return f"{(h % 12) or 12} {'AM' if h < 12 else 'PM'}"
@@ -2231,16 +2241,21 @@ def pattern_note(L_, c, q, tk):
     if not pt: return ""
     lp = (_LL.get("pat") or {}).get(f"{c}|{h}") or {}
     if lp.get("off"): return f"⏰ {c} at {hr_txt(h)} ET: 🧠 muted, live record {lp['rec']} (no ⏰ pick)"
-    yb, ya = live_book(tk) or (q["bid"], q["ask"]); sd = pt.get("side", "DOWN"); dpx = ya if sd == "UP" else 1 - yb
-    txt = f"⏰ {c} at {hr_txt(h)} ET{' (weekdays)' if pt.get('wd') else ''}: {sd} won {pt['w']} at ~{pt['px']}¢ in both test halves ({pt['n']:,} windows, {pt['roi']} after fees)"
-    if dpx > PAT_MAXPX: return txt + f" · {sd} already {cents(dpx)}: edge gone, skip"
-    if 9 <= q["tl"] <= 13.5 and not any(x["tk"] == tk for x in L_.pat):
-        L_.pat.append(dict(t1=q["t1"], c=c, tk=tk, side=int(sd == "UP"), px=round(dpx, 2), h=h))
-    return txt + f" → ⏰ buy {sd} ≤{cents(PAT_MAXPX)}, hold to close"
+    yb, ya = live_book(tk) or (q["bid"], q["ask"]); sd = pt.get("side", "DOWN"); su = sd == "UP"; dpx = ya if su else 1 - yb
+    lead = ((ya + yb) / 2 if su else 1 - (ya + yb) / 2) >= 0.50; mv = q.get("dmid3", 0.0) * (1 if su else -1) > 0
+    done = next((x for x in L_.pat if x["tk"] == tk), None)
+    txt = f"⏰ {c} at {hr_txt(h)} ET{' (weekdays)' if pt.get('wd') else ''}: when {sd} already leads and is moving its way, it won {pt['w']} at ~{pt['px']}¢ in both test halves ({pt['n']:,} windows, {pt['roi']} after fees)"
+    if done: return txt + f" → ⏰ picked {sd} at {cents(done['px'])}, hold to close"
+    if q["tl"] > 11.6: return txt + f" · watching: pick only if {sd} leads and is moving its way at the ~11-min check"
+    if q["tl"] < 9: return txt + " · no confirmed setup at the ~11-min check: no pick this window"
+    if not (lead and mv): return txt + f" · not confirmed yet ({sd} {'leads' if lead else 'behind'}, {'moving its way' if mv else 'not moving its way'}): no pick"
+    if dpx > PAT_MAXPX: return txt + f" · {sd} already {cents(dpx)}: too expensive, skip"
+    L_.pat.append(dict(t1=q["t1"], c=c, tk=tk, side=int(su), px=round(dpx, 2), h=h))
+    return txt + f" → ⏰ buy {sd} ≤{cents(dpx)} now, hold to close"
 
 
 def pat_txt(L_):
-    g = [x for x in L_.pat if "won" in x]
+    g = [x for x in L_.pat if "won" in x and x["t1"] >= PAT_V2]
     if not g: return ""
     t = [x for x in g if x["t1"] > _today()]; w7 = [x for x in g if x["t1"] > time.time() - 7 * 86400]
     k, k7 = sum(x["won"] for x in t), sum(x["won"] for x in w7)
