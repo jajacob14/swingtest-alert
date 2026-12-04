@@ -1169,7 +1169,8 @@ def tick_scalp(L_, c, tk, t1):
     r = tick_prob(c, tk, t1)
     if not r or r[0] < _SCT.get("T", 0.70) + ll.get("bump", 0.0): return ""
     p, up, ask, tl = r; now = time.time(); until = min(now + _SCT.get("H", 180), t1 - 15); tg = round(min(ask + 0.10, 0.99), 2)
-    L_.scalpc.append(dict(t=now, c=c, tk=tk, up=up, entry=round(ask, 2), tgt=tg, p=round(p, 3), t1=t1, until=until, best=round(ask, 2), open=True, m="tick"))
+    # logged 'p' = the chance the push states (tested rate) so the 🧠 self-check grades what you were told
+    L_.scalpc.append(dict(t=now, c=c, tk=tk, up=up, entry=round(ask, 2), tgt=tg, p=round(_SCT.get("rec", p), 3), t1=t1, until=until, best=round(ask, 2), open=True, m="tick"))
     # shown chance = how often calls like this ACTUALLY popped on unseen days (the model's own % ran ~8 pts high), corrected by the live record
     ps = float(np.clip((_SCT.get("rec") or p) + ll.get("adj", 0.0), 0.05, 0.95))
     return f"💸 SCALP {c} {'UP' if up else 'DOWN'} ≤{cents(ask)} → sell {cents(tg)} by {et(until, '%-I:%M:%S%p')} (~{ps:.0%} pop{' 🧠' if ll.get('adj') else ''})"
@@ -1555,7 +1556,7 @@ def live_learn(force=False):
         _LL["calls"] = out
     except Exception as e: print("live_learn calls:", e, flush=True)
     try:
-        d = read_scalp_calls(); d = d[d.t >= now - 14 * 86400]; out = {}
+        d = read_scalp_calls(); d = d[d.t >= max(now - 14 * 86400, PAT_V2 if "rec" in _SCT else 0)]; out = {}   # current model's calls only
         for m, g in d.groupby("c"):
             n = len(g); hit = float(g.hit.mean()); pm = float(g.p.mean()); g7 = g[g.t >= since7]
             out[m] = dict(n=n, rec=_wl(g.hit), hit=hit, p=pm, adj=(hit - pm) * n / (n + 15),
@@ -2181,7 +2182,7 @@ LEGEND = ("Key: ⭐ buy" + (" (first check-in a side is ≥80% on the model and 
              "✅ guard = one sits between the price and the strike, so the price must break it to flip · " if CRYPTO else "")
           + "↳ 💸 under a market = that market's scalp read · 🪙 = a side hit 1¢: how far it has bounced and the tested odds of 5/10/15¢ (watch only: loses on average) · "
           + "🐋$12k next to a call = whale money this window is on the same side · 🔮 next 5 min = where that side's price usually goes (half the time inside the range; 1 in 4 reaches / dips that far) · ↗/↘ Kalshi price moving your way/against (⚡ fast) · 🌪️ wild: swinging far more than normal (calls stay as accurate; don't panic-sell) · " + ("" if CRYPTO else "58¢→66¢ = the leaning side's price at the opening push → now · ")
-          + ("🎯 bounce: rare cheap side (top 1%) that has come back to win ~1 in 4-5 — hold to the close, small stake · " if CRYPTO else "") + "⏰ time pattern: in this hour, once the pattern's side already leads AND is moving its way (checked at the ~11-min check-in), it won 81-91% in 3 months of tests — only then is it a ⏰ pick (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~3 min (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
+          + ("🎯 bounce: rare cheap side (top 1%) that has come back to win ~1 in 4-5 — hold to the close, small stake · " if CRYPTO else "") + "⏰ time pattern: in this hour, once the pattern's side already leads AND is moving its way (checked at the ~11-min check-in), it won 81-91% in 3 months of tests — only then is it a ⏰ pick (own tally) · 💸 scalp: cheap side likely to pop +10¢ within ~5 min, % = how often such calls really popped in tests (pushed the instant it triggers) — buy, set a limit sell at the target, out by the time shown (graded separately) · "
           + ("send 'all' (9 markets) or 'core' (5 coins) to this topic to switch channel" if CRYPTO else "limit only = wide spread"))
 
 
