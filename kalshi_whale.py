@@ -1090,7 +1090,12 @@ CALL_T = E("KW_CALL_T", 0.80)   # a ⭐ call needs ≥80% at a check-in (backtes
 CALL_STABLE = E("KW_CALL_STABLE", 0) == 1   # 1 = also require ≥ CALL_T a minute earlier (≈95% right but calls come at ~90¢)
 
 
-CALL_MAXP = E("KW_CALL_MAXP", 0.99)   # price cap on a call (0.90 = skip calls that are already too expensive)
+# 2026-12-04 (user: the Nov 22 bot told me where it was heading BEFORE the market moved; now calls come at 95¢):
+# back to that timing on crypto — a ⭐ call goes out at the FIRST check-in a side is ≥80% on the model and Kalshi, never
+# above 90¢. The setup score and 🧠 self-check are shown on the call, no longer a gate (live since the 88% gate: 82% of
+# calls were bought above 90¢, 2 in 3 with under 8 min left; walk-forward: no gate = ~88¢ avg, ~87% right, same −2% per $).
+EARLY = E("KW_EARLY", 1 if CRYPTO else 0) == 1
+CALL_MAXP = E("KW_CALL_MAXP", 0.90 if EARLY else 0.99)   # price cap on a call (0.90 = skip calls that are already too expensive)
 MINUTE_CALLS = E("KW_MINUTE_CALLS", 0) == 1   # 1 = call the minute a side crosses (earlier, ~85% right); 0 = at the 3-min check-ins (~88-95%)
 # after a ⭐ call: how often the side's bid reached a take-profit before the close, and typical minutes to get there
 # (research_sellplan.py, 12k past crypto calls, minute closes = lower bound). key (min left bucket, price bucket)
@@ -1304,7 +1309,7 @@ CALL_HEADS = ("⭐", "🔒", "🔐", "🚨", "🟢", "⚡")
 
 def arrange(rows):
     """Card order (2026-12-03, user: 'calls first, all scalps together at the bottom'): the ⭐/🔒/🔐/🚨 calls with
-    their details, then one short line per market with no call (its 🔮/📍 filler dropped; ⏰ picks kept), then
+    their details, then one short line per market with no call (its 📍 filler dropped; ⏰ picks and the 🔮 heading kept), then
     every live scalp / bounce / 1¢ watch in one 💸 section at the bottom."""
     top, calls, no, sc, blocks = [], [], [], [], []
     for r in rows:
@@ -1316,7 +1321,7 @@ def arrange(rows):
     for b in blocks:
         h = b[0]
         if h.startswith(CALL_HEADS): calls += b
-        elif h.startswith("🚫"): no += [h] + [x for x in b[1:] if "⏰" in x]
+        elif h.startswith("🚫"): no += [h] + [x for x in b[1:] if "⏰" in x or "🔮" in x]   # 🔮 = where it's heading (2026-12-04)
         else: top += b
     out = top + calls
     if no: out += ([""] if calls else []) + no
@@ -1699,7 +1704,9 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
     elif lk:                                          # no ⭐ call but a 🔐 lock: the lock IS the call
         line = f"🔐 {c} · {lk_txt[2:]}"; sub.append(lk_sub)
     else:
-        line = f"🚫 {c} · don't buy · {'↓DOWN' if not up else '↑UP'} {arrow(q, up)}" + gated_txt(sh, p, mid, q["tl"], c)
+        bp = buy_px(L_, tk, up, q)
+        late = " · already " + cents(bp) + ", too late to buy" if EARLY and bp > CALL_MAXP and max(p, 1 - p) >= CALL_T else ""
+        line = f"🚫 {c} · don't buy · {'↓DOWN' if not up else '↑UP'} {arrow(q, up)}" + late + gated_txt(sh, p, mid, q["tl"], c)
     if lk and not line.startswith("🔐"): sub.insert(0, f"{lk_txt} · {lk_sub}")
     yb, ya = live_book(tk) or (q["bid"], q["ask"])
     if (pn := pattern_note(L_, c, q, tk)): sub.append(pn)
@@ -1983,9 +1990,9 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
         ll = (_LL.get("calls") or {}).get(sh.get("c")) or {}
         ra = float(np.clip(sr[0] + ll.get("adj", 0.0), 0.5, 0.995)) if ll else sr[0]     # 🧠 corrected by this market's live calls
         sh["setup"] = [round(sr[0], 3), sr[1], sr[2], sr[3] if len(sr) > 3 else None, round(ra, 3)]
-        if ll.get("off"):
+        if ll.get("off") and not EARLY:
             sh["gated"], sh["gated_why"] = sh["setup"], f", 🧠 {sh.get('c')} paused: its calls lost money this week ({ll['r7']})"; return None
-        if ra < SETUP_GATE + ll.get("bump", 0.0):                         # setup under the (live-adjusted) bar: don't send
+        if not EARLY and ra < SETUP_GATE + ll.get("bump", 0.0):                         # setup under the (live-adjusted) bar: don't send
             sh["gated"], sh["gated_why"] = sh["setup"], ", under the bar" + (" (🧠 raised: live calls fell short)" if ll.get("bump", 0) > 0 else ""); return None
     if (max(p, 1 - p) >= CALL_T and max(m, 1 - m) >= CALL_T and (m >= 0.5) == bool(up)
             and (not CALL_STABLE or (max(pm, 1 - pm) >= CALL_T and (pm >= 0.5) == bool(up)))):
@@ -2127,7 +2134,7 @@ def sel_row(c, ev_, sh, p, mid, q, L_=None):
     return f"🔒 {c} · {fd}{whale_tag(L_, q.get('tk'), f['up'])} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + hold_txt(c, f, mid, q.get("tl")), "call"
 
 
-LEGEND = ("Key: ⭐ buy · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/↓DOWN = where the market leans) · ↳ = details for the line above · 💵 max price · 💰 take-profit · "
+LEGEND = ("Key: ⭐ buy" + (" (first check-in a side is ≥80% on the model and Kalshi, never above 90¢)" if EARLY else "") + " · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/↓DOWN = where the market leans) · ↳ = details for the line above · 💵 max price · 💰 take-profit · "
           + "92% to hit / 70% ends DOWN = the bots' own tested chance this call or lean ends right (past calls with the same setup; else this market, price & time left over 2 weeks) — not Kalshi's price · 🧪 = the record behind it · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
           + ("🔐 LOCK = coin far past the strike late in the window: tested ~97% win, small profit per win, a loss costs ~25-30 wins · "
