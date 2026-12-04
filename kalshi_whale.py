@@ -2176,12 +2176,13 @@ def with_trend(txt, tr):
 # ⏰ time patterns (research_timepat.py, 2026-11-27, 101 days, split old 70% / new 30% of days): the DOWN side at
 # ~12 min left won more often than Kalshi priced it, in BOTH halves, and buying it at the ask + fee made money in both.
 # Picked on the same data, so they are tracked live as their own ⏰ tally (not ⭐ calls) to prove themselves.
-PATTERNS = ([dict(m=("BTC",), h=9, w="61%", px=51, n=176, roi="+15-17%", wd=True),       # weekdays only (US open): weekends +2% (2026-11-29)
-             dict(m=("ETH", "SOL", "XRP", "DOGE"), h=9, w="55-57%", px=52, n=869, roi="+3-7%", wd=True)] if CRYPTO else
-            [dict(m=("PLATINUM",), h=2, w="60-64%", px=53, n=169, roi="+12%"), dict(m=("PLATINUM",), h=19, w="60-63%", px=53, n=169, roi="+10-12%"),
-             # added 2026-11-28: futures' daily-break hour; passes both halves + trading test (+3.5% / +3.2%)
-             dict(m=("GOLD", "SILVER", "WTI", "BRENT", "COPPER", "NATGAS", "PALLADIUM", "PLATINUM"), h=17, side="UP", w="57-58%", px=53, n=721, roi="+3%")])
-# WTI 8 PM removed 2026-11-27, PALLADIUM 9 & 10 AM removed 2026-11-30: no longer pass both halves (live 1-4)
+PATTERNS = ([dict(m=("BTC",), h=9, w="57-58%", px=50, n=265, roi="+11-14%", wd=True)] if CRYPTO else       # weekdays only (US open): weekends +2% (2026-11-29)
+            [dict(m=("PLATINUM",), h=2, w="59-60%", px=53, n=189, roi="+9%"), dict(m=("PLATINUM",), h=19, w="60-61%", px=52, n=193, roi="+8-16%"),
+             # re-added 2026-12-04: passes both halves again (DOWN edge -8/-15 pts) + trading test (+9.5% / +18.4%)
+             dict(m=("PALLADIUM",), h=10, w="54-68%", px=52, n=170, roi="+9-18%")])
+# WTI 8 PM removed 2026-11-27, PALLADIUM 9 AM removed 2026-11-30: no longer pass both halves.
+# Removed 2026-12-04 under the ≥30-live-picks rule: crypto ETH/SOL/XRP/DOGE 9 AM (live 21-35, −132¢; no longer passes
+# both halves on its own) and commodity 5 PM UP (live 16-17, −84¢, although research still passes +3.8% / +3.3%).
 PAT_MAXPX = 0.60     # the edge was measured near even money: skip once DOWN already costs more than this
 
 
