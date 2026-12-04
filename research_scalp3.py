@@ -121,17 +121,18 @@ for H in HS:
             P("  …by price: " + " · ".join(f"{a * 100:.0f}-{b * 100:.0f}¢ {x[f'hit{H}'].mean():.0%} n{len(x)} {pl(x, H):+.0%}" for a, b in PB if len(x := G[(G.ask >= a) & (G.ask < b)]) >= 10))
             P("  …by market: " + " · ".join(f"{c} {x[f'hit{H}'].mean():.0%} n{len(x)} {pl(x, H):+.0%}" for c, x in G.groupby("c") if len(x) >= 10))
 
-# portable model B for the live bot, fitted on every day, 3-min hold; with the walk-forward calibration table
-H = 180; f, mu, sd, w = logit(X, FB, X[f"hit{H}"].to_numpy(float), 3.0)
+# portable model B for the live bot, fitted on every day (hold = SCALP_H, default 5 min); with the walk-forward record by bar
+import os
+H = int(os.getenv("SCALP_H", "300")); f, mu, sd, w = logit(X, FB, X[f"hit{H}"].to_numpy(float), 3.0)
 cal = []
-if (180, "B", 0.70) in SUM:
+if (H, "B", 0.70) in SUM:
     D_ = []
     for d in test_days:
         TR, TE = X[X.day < d], X[X.day == d]
         if len(TE) >= 200: D_.append(TE.assign(p=logit(TR, FB, TR[f"hit{H}"].to_numpy(float), 3.0)[0](TE)))
     D_ = pd.concat(D_)
     for lo in np.arange(0.40, 0.95, 0.05):
-        G = first_calls(D_, D_.p.to_numpy(), lo)
+        G = first_calls(D_[D_.tl >= 3], D_[D_.tl >= 3].p.to_numpy(), lo)      # live: no scalp calls under 3 min left
         if len(G) >= 30: cal.append([round(float(lo), 2), round(float(G[f"hit{H}"].mean()), 3), int(len(G)), round(float(pl(G, H)), 3)])
 P("\nwalk-forward one-per-window record by bar (bar, popped, calls, P&L per $): " + json.dumps(cal))
 P("SCALP_TICK2 " + json.dumps(dict(F=FB, H=H, mu=[round(float(x), 6) for x in mu], sd=[round(float(x), 6) for x in sd], w=[round(float(x), 5) for x in w],
