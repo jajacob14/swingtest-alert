@@ -1311,7 +1311,7 @@ def arrange(rows):
     """Card order (2026-12-03, user: 'calls first, all scalps together at the bottom'): the ⭐/🔒/🔐/🚨 calls with
     their details, then one short line per market with no call (its 📍 filler dropped; ⏰ picks and the 🔮 heading kept), then
     every live scalp / bounce / 1¢ watch in one 💸 section at the bottom."""
-    top, calls, no, sc, blocks = [], [], [], [], []
+    top, calls, no, sc, blocks, skip = [], [], [], [], [], {}
     for r in rows:
         for x in str(r).split("\n"):
             if x.startswith(SC_TAG): sc.append(x[len(SC_TAG):]); continue
@@ -1321,12 +1321,44 @@ def arrange(rows):
     for b in blocks:
         h = b[0]
         if h.startswith(CALL_HEADS): calls += b
+        elif h.startswith("🚫") and SK_TAG in h:      # 2026-12-04: oilalerts-style 👀 in play / 🙈 skip
+            h0, why = h.split(SK_TAG, 1); nm = h0.split(" · ")[0].replace("🚫", "").strip()
+            if why:
+                k, _, dt_ = why.partition("|"); skip.setdefault(k, []).append(f"{nm} {dt_}".strip()); continue
+            no += [h0.replace("🚫", "👀", 1).replace(" · don't buy", " · no call yet", 1)] + [x for x in b[1:] if "⏰" in x or "🔮" in x]
         elif h.startswith("🚫"): no += [h] + [x for x in b[1:] if "⏰" in x or "🔮" in x]   # 🔮 = where it's heading (2026-12-04)
         else: top += b
     out = top + calls
-    if no: out += ([""] if calls else []) + no
+    if no: out += ([""] if calls else []) + (["👀 In play · no call yet, could still turn into one:"] if any(x.startswith("👀") for x in no) else []) + no
+    if skip: out += ([""] if calls or no else []) + ["🙈 Skip · " + " · ".join(f"{k}: {', '.join(v)}" for k, v in skip.items())]
     if sc: out += ["", "━━ 💸 Scalps · quick in-and-out, small size ━━"] + sc
     return out
+
+
+SK_TAG = "§SK§"   # end of a 🚫 line: "§SK§" = in play, "§SK§reason|detail" = skip (arrange() groups them)
+
+
+def skip_why(L_, c, p, mid, q, sh):
+    """Why no ⭐ call can come from this market this window ('' after the tag = still in play), like the oilalerts
+    skip list: holiday hours · 🧠 paused · already decided (over the call price cap) · too late (no new calls under
+    ~5 min) · wide spread · quiet (the 🔮 table's 1-in-4 spike for either side stays under 80¢ over the next 5 min)."""
+    if not SELECT: return ""
+    if (sh or {}).get("first"): return SK_TAG
+    tk = q.get("tk"); up = p >= 0.5
+    try:
+        if not CRYPTO and holiday_now(): return SK_TAG + "holiday hours|"
+        if ((_LL.get("calls") or {}).get(c) or {}).get("off") and not EARLY: return SK_TAG + "🧠 paused (lost this week)|"
+        px = buy_px(L_, tk, up, q) if tk else min(max(q["ask"] if up else 1 - q["bid"], 0.01), 0.99)
+        if px > min(CALL_MAXP, 0.95): return SK_TAG + f"decided|{cents(px)}"
+        if q.get("tl", 15) < CALL_MINLEFT: return SK_TAG + "too late for a call|"
+        yb, ya = live_book(tk) or (q["bid"], q["ask"])
+        if ya - yb >= 0.05: return SK_TAG + f"wide spread|{cents(ya - yb)}"
+        x = p5_core(c, tk, q)
+        if x:
+            hi, lo = x["m"] + _P5S["sh"] * (x["hi"] - x["m"]), x["m"] + _P5S["sl"] * (x["lo"] - x["m"])
+            if hi < CALL_T and lo > 1 - CALL_T: return SK_TAG + "quiet, unlikely to reach 80¢ in 5 min|"
+    except Exception as e: print("skip_why:", c, e, flush=True)
+    return SK_TAG
 
 
 def today_line(L_):
@@ -1706,7 +1738,7 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
     else:
         bp = buy_px(L_, tk, up, q)
         late = " · already " + cents(bp) + ", too late to buy" if EARLY and bp > CALL_MAXP and max(p, 1 - p) >= CALL_T else ""
-        line = f"🚫 {c} · don't buy · {'↓DOWN' if not up else '↑UP'} {arrow(q, up)}" + late + gated_txt(sh, p, mid, q["tl"], c)
+        line = f"🚫 {c} · don't buy · {'↓DOWN' if not up else '↑UP'} {arrow(q, up)}" + late + gated_txt(sh, p, mid, q["tl"], c) + skip_why(L_, c, p, mid, q, sh)
     if lk and not line.startswith("🔐"): sub.insert(0, f"{lk_txt} · {lk_sub}")
     yb, ya = live_book(tk) or (q["bid"], q["ask"])
     if (pn := pattern_note(L_, c, q, tk)): sub.append(pn)
@@ -2134,7 +2166,7 @@ def sel_row(c, ev_, sh, p, mid, q, L_=None):
     return f"🔒 {c} · {fd}{whale_tag(L_, q.get('tk'), f['up'])} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + hold_txt(c, f, mid, q.get("tl")), "call"
 
 
-LEGEND = ("Key: ⭐ buy" + (" (first check-in a side is ≥80% on the model and Kalshi, never above 90¢)" if EARLY else "") + " · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/↓DOWN = where the market leans) · ↳ = details for the line above · 💵 max price · 💰 take-profit · "
+LEGEND = ("Key: ⭐ buy" + (" (first check-in a side is ≥80% on the model and Kalshi, never above 90¢)" if EARLY else "") + " · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/↓DOWN = where the market leans) · 👀 in play = no call yet, but it could still become one: watch it · 🙈 skip = no call can come from it this window (decided, too late, wide spread or too quiet to reach 80¢) · ↳ = details for the line above · 💵 max price · 💰 take-profit · "
           + "92% to hit / 70% ends DOWN = the bots' own tested chance this call or lean ends right (past calls with the same setup; else this market, price & time left over 2 weeks) — not Kalshi's price · 🧪 = the record behind it · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
           + ("🔐 LOCK = coin far past the strike late in the window: tested ~97% win, small profit per win, a loss costs ~25-30 wins · "
@@ -2375,7 +2407,7 @@ def board_c(L_, R, preds, b, closed=(), res=None):
                     bp = buy_px(L_, q["tk"], up, q)
                     txt += f"\n   ↳ 💵 ≤{cents(bp)}" + sell_plan(bp, q["tl"], q["t1"]) + spread_note(q) + tested(L_.shown[q["tk"]].get("setup"))
                 if txt: rows.append(txt)
-                else: rows.append(f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + gated_txt(L_.shown.get(q.get("tk")) or {}, p, mid, q["tl"], c))
+                else: rows.append(f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + gated_txt(L_.shown.get(q.get("tk")) or {}, p, mid, q["tl"], c) + skip_why(L_, c, p, mid, q, L_.shown.get(q.get("tk")) or {}))
                 if (pn := pattern_note(L_, c, q, q.get("tk"))): rows.append("   ↳ " + pn)
                 if (pb := path5_txt(c, q.get("tk"), q, ((L_.shown.get(q.get("tk")) or {}).get("first") or {}).get("up", p >= 0.5))): rows.append("   ↳ " + pb)
                 sl = scalp_row(L_, R, c, q, q.get("tk")); rows += scalp_sub(L_, c, q.get("tk"), sl)
@@ -2611,7 +2643,7 @@ def update9_c(L_, R, upd, b):
                 bp = buy_px(L_, q["tk"], up, q); txt += f"\n   ↳ 💵 ≤{cents(bp)}" + sell_plan(bp, q["tl"], q["t1"]) + spread_note(q) + tested(sh.get("setup"))
                 newc.append(f"{c} {d}{'🐋' if whale_tag(L_, q['tk'], up) else ''} ≤{cents(bp)}"); link = link or f"{WEB}/{K15[c].lower()}"
             if txt: rows.append(with_trend(txt, trend_txt(sh, p, mid))); nch += int(ev_ == "new"); nflip += int(kind == "warn")
-            else: rows.append(f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + trend_txt(sh, p, mid) + gated_txt(sh, p, mid, q["tl"], c))
+            else: rows.append(f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + trend_txt(sh, p, mid) + gated_txt(sh, p, mid, q["tl"], c) + skip_why(L_, c, p, mid, q, sh))
             if (pn := pattern_note(L_, c, q, q.get("tk"))): rows.append("   ↳ " + pn)
             if (pb := path5_txt(c, q.get("tk"), q, (sh.get("first") or {}).get("up", p >= 0.5))): rows.append("   ↳ " + pb)
             sl = scalp_row(L_, R, c, q, q.get("tk")); rows += scalp_sub(L_, c, q.get("tk"), sl)
@@ -2782,7 +2814,7 @@ def final_c(L_, R, fin, b):
             if f: strong.append(f"{c} {'UP' if f['up'] else 'DOWN'}{'🐋' if whale_tag(L_, tk, f['up']) else ''}" + (" 🚨" if kind == "warn" else ""))
             elif ev_ != "new": leans.append(f"{c} {'↑' if up else '↓'}{ps:.0%}")
             tr = trend_txt(L_.shown[tk], p, mid)
-            rows.append(with_trend(txt, tr) if txt else f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + tr + gated_txt(L_.shown[tk], p, mid, q["tl"], c))
+            rows.append(with_trend(txt, tr) if txt else f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + tr + gated_txt(L_.shown[tk], p, mid, q["tl"], c) + skip_why(L_, c, p, mid, q, L_.shown[tk]))
             sl = scalp_row(L_, R, c, q, tk, final=True); rows += scalp_sub(L_, c, tk, sl)
             if sl: swf.append(sl)
             if (fn := flow_note(flow_of(L_, c, tk), up)): rows.append(fn)
