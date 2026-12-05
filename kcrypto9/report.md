@@ -1,64 +1,64 @@
 # Kalshi crypto 15-min model report
-Trained 2026-12-04 17:49 ET
+Trained 2026-12-05 01:19 ET
 
 Model = Kalshi's own price + what it misses (quote changes, spread, volume, order flow, big-money flow, time left, session, market).
 **Weeks** = trained on the older 70% of the last 3 weeks, tested on the newest 30%. **Months** = trained on the 3 weeks, tested on older months it never saw. Edge bets buy at the ask + fee when the model beats it by 4+ pts (≤70¢), held to settlement.
-Order-flow coverage: 0% of rows · commodity whale events on file: 255917
+Order-flow coverage: 0% of rows · commodity whale events on file: 263873
 
 | Market | Weeks test | Months test | Proven |
 |---|---|---|---|
-| DOGE | 598 windows · right 72% vs Kalshi 72% · logloss 0.532 vs 0.5306 · edge bets 15: won 67%, ROI +17% | 2153 windows · right 76% vs Kalshi 76% · logloss 0.4846 vs 0.4851 · edge bets 1: won 100%, ROI +117% | — |
-| XRP | 596 windows · right 73% vs Kalshi 73% · logloss 0.5161 vs 0.5145 · edge bets 11: won 46%, ROI -15% | 2154 windows · right 76% vs Kalshi 76% · logloss 0.4932 vs 0.4931 | — |
-| ETH | 597 windows · right 76% vs Kalshi 76% · logloss 0.4872 vs 0.485 · edge bets 25: won 40%, ROI -27% | 2157 windows · right 76% vs Kalshi 76% · logloss 0.4978 vs 0.4965 | — |
-| BTC | 598 windows · right 73% vs Kalshi 73% · logloss 0.5151 vs 0.5146 · edge bets 25: won 60%, ROI +5% | 2157 windows · right 74% vs Kalshi 74% · logloss 0.5136 vs 0.5137 · edge bets 6: won 67%, ROI +5% | — |
-| SOL | 597 windows · right 75% vs Kalshi 75% · logloss 0.509 vs 0.5089 · edge bets 13: won 77%, ROI +35% | 2158 windows · right 76% vs Kalshi 76% · logloss 0.4932 vs 0.4935 | — |
-| NEAR | 598 windows · right 74% vs Kalshi 74% · logloss 0.5055 vs 0.5052 · edge bets 14: won 57%, ROI +1% | 2155 windows · right 75% vs Kalshi 75% · logloss 0.5014 vs 0.5024 | — |
-| HYPE | 598 windows · right 73% vs Kalshi 73% · logloss 0.5224 vs 0.5223 · edge bets 19: won 37%, ROI -33% | 2154 windows · right 75% vs Kalshi 75% · logloss 0.5055 vs 0.5062 · edge bets 2: won 50%, ROI -23% | — |
-| BNB | 598 windows · right 76% vs Kalshi 76% · logloss 0.4853 vs 0.4829 · edge bets 18: won 39%, ROI -23% | 2152 windows · right 75% vs Kalshi 75% · logloss 0.4965 vs 0.4974 · edge bets 18: won 44%, ROI -21% | — |
-| ZEC | 598 windows · right 76% vs Kalshi 76% · logloss 0.4837 vs 0.4825 · edge bets 4: won 50%, ROI -17% | 2001 windows · right 75% vs Kalshi 75% · logloss 0.5048 vs 0.5043 | — |
+| DOGE | 598 windows · right 71% vs Kalshi 71% · logloss 0.5391 vs 0.5368 · edge bets 14: won 57%, ROI +0% | 2183 windows · right 76% vs Kalshi 76% · logloss 0.4854 vs 0.4856 · edge bets 1: won 100%, ROI +117% | — |
+| XRP | 598 windows · right 73% vs Kalshi 73% · logloss 0.5172 vs 0.5152 · edge bets 10: won 60%, ROI +16% | 2184 windows · right 76% vs Kalshi 76% · logloss 0.4923 vs 0.4923 | — |
+| ETH | 598 windows · right 76% vs Kalshi 76% · logloss 0.4865 vs 0.4832 · edge bets 27: won 37%, ROI -32% | 2187 windows · right 76% vs Kalshi 76% · logloss 0.4971 vs 0.4959 | — |
+| BTC | 598 windows · right 73% vs Kalshi 73% · logloss 0.5153 vs 0.5149 · edge bets 16: won 56%, ROI -5% | 2187 windows · right 74% vs Kalshi 74% · logloss 0.5156 vs 0.5155 · edge bets 5: won 60%, ROI -9% | — |
+| SOL | 597 windows · right 74% vs Kalshi 74% · logloss 0.5126 vs 0.512 · edge bets 14: won 64%, ROI +13% | 2188 windows · right 76% vs Kalshi 76% · logloss 0.4934 vs 0.4937 | — |
+| NEAR | 597 windows · right 74% vs Kalshi 74% · logloss 0.5055 vs 0.5054 · edge bets 8: won 50%, ROI -11% | 2185 windows · right 75% vs Kalshi 75% · logloss 0.5006 vs 0.5014 | — |
+| HYPE | 597 windows · right 73% vs Kalshi 73% · logloss 0.5227 vs 0.5223 · edge bets 17: won 35%, ROI -36% | 2184 windows · right 75% vs Kalshi 75% · logloss 0.5041 vs 0.5048 · edge bets 4: won 50%, ROI -23% | — |
+| BNB | 598 windows · right 76% vs Kalshi 76% · logloss 0.4876 vs 0.4841 · edge bets 22: won 36%, ROI -32% | 2182 windows · right 75% vs Kalshi 75% · logloss 0.4969 vs 0.4979 · edge bets 21: won 43%, ROI -23% | — |
+| ZEC | 598 windows · right 76% vs Kalshi 76% · logloss 0.4785 vs 0.4767 · edge bets 3: won 67%, ROI +1% | 2031 windows · right 75% vs Kalshi 75% · logloss 0.5054 vs 0.5048 | — |
 
-**All weeks:** 5378 windows · right 74% vs Kalshi 74% · logloss 0.5063 vs 0.5052 · edge bets 144: won 51%, ROI -7%
+**All weeks:** 5379 windows · right 74% vs Kalshi 74% · logloss 0.5073 vs 0.5057 · edge bets 131: won 47%, ROI -15%
 
-**All months:** 19241 windows · right 75% vs Kalshi 75% · logloss 0.4989 vs 0.4991 · edge bets 27: won 52%, ROI -11%
+**All months:** 19511 windows · right 75% vs Kalshi 75% · logloss 0.499 vs 0.4991 · edge bets 31: won 48%, ROI -17%
 
 | Month | Result |
 |---|---|
-| 2026-09 | 822 windows · right 76% vs Kalshi 76% · logloss 0.479 vs 0.4813 |
-| 2026-10 | 8744 windows · right 76% vs Kalshi 75% · logloss 0.4951 vs 0.4954 · edge bets 14: won 57%, ROI -3% |
-| 2026-11 | 9675 windows · right 75% vs Kalshi 75% · logloss 0.5041 vs 0.504 · edge bets 13: won 46%, ROI -19% |
+| 2026-09 | 822 windows · right 76% vs Kalshi 76% · logloss 0.4792 vs 0.4813 |
+| 2026-10 | 8744 windows · right 76% vs Kalshi 75% · logloss 0.4952 vs 0.4954 · edge bets 19: won 58%, ROI -2% |
+| 2026-11 | 9945 windows · right 75% vs Kalshi 75% · logloss 0.5039 vs 0.5038 · edge bets 12: won 33%, ROI -41% |
 
-Strongest signals: `sgap` +0.049, `tleft` -0.045, `kvol` -0.029, `vcum` -0.028, `s_US` -0.026
+Strongest signals: `sgap` +0.048, `tleft` -0.045, `vcum` -0.031, `svz` -0.030, `kvol` -0.028
 
 ## Cheap-spike alerts
 Contracts at 20¢ or less, 2-13 min left. Buy at the ask + fee, sell at 2x (at least +10¢) if the bid gets there before the close, otherwise hold to settlement. Alert when expected profit ≥ 3¢ per contract.
 
 | Market | Weeks test | Months test | Proven |
 |---|---|---|---|
-| DOGE | setups 2,309, target reached normally 23% | setups 9,607, target reached normally 22% | — |
-| XRP | setups 2,279, target reached normally 21% | setups 9,495, target reached normally 22% | — |
-| ETH | setups 2,261, target reached normally 21% | setups 8,887, target reached normally 23% | — |
-| BTC | setups 2,304, target reached normally 21% | setups 8,703, target reached normally 22% | — |
-| SOL | setups 2,292, target reached normally 22% | setups 9,248, target reached normally 22% | — |
-| NEAR | setups 2,383, target reached normally 23% | setups 9,144, target reached normally 22% | — |
-| HYPE | setups 2,244, target reached normally 20% | setups 9,195, target reached normally 23% | — |
-| BNB | setups 2,400, target reached normally 22% | setups 8,938, target reached normally 21% | — |
-| ZEC | setups 2,461, target reached normally 22% | setups 8,668, target reached normally 21% | — |
+| DOGE | setups 2,305, target reached normally 22% | setups 9,749, target reached normally 22% | — |
+| XRP | setups 2,290, target reached normally 21% | setups 9,620, target reached normally 22% | — |
+| ETH | setups 2,271, target reached normally 21% | setups 9,020, target reached normally 23% | — |
+| BTC | setups 2,323, target reached normally 20% | setups 8,828, target reached normally 22% | — |
+| SOL | setups 2,290, target reached normally 22% | setups 9,392, target reached normally 22% | — |
+| NEAR | setups 2,388, target reached normally 23% | setups 9,291, target reached normally 22% | — |
+| HYPE | setups 2,252, target reached normally 20% | setups 9,316, target reached normally 23% | — |
+| BNB | setups 2,372, target reached normally 22% | setups 9,060, target reached normally 21% | — |
+| ZEC | setups 2,484, target reached normally 22% | setups 8,810, target reached normally 21% | — |
 
-**All weeks:** setups 20,933, target reached normally 22%
+**All weeks:** setups 20,975, target reached normally 22%
 
-**All months:** setups 81,885, target reached normally 22%
+**All months:** setups 83,086, target reached normally 22%
 
 ## Wave alerts (buy near the low, cash out before the close)
 Either side at 12-60¢ with 4-13 min left. Buy at the ask + fee, sell when the bid is 12¢ higher, otherwise hold to settlement. Alert when expected profit ≥ 3¢.
 
 | Market | Weeks test | Months test | Proven |
 |---|---|---|---|
-| DOGE | setups 5,977, target reached normally 57% | setups 20,171, target reached normally 55% | — |
-| XRP | setups 5,884, target reached normally 58% | setups 20,232, target reached normally 55% | — |
-| ETH | setups 5,910, target reached normally 55% | setups 20,948, target reached normally 56% | — |
-| BTC | setups 6,127, target reached normally 57% | setups 21,529, target reached normally 56% | — |
-| SOL | setups 5,900, target reached normally 56% | setups 20,480, target reached normally 56% | — |
-| NEAR | setups 5,795, target reached normally 59% | setups 20,511, target reached normally 56% | — |
-| HYPE | setups 5,961, target reached normally 57% | setups 20,305, target reached normally 56% | — |
-| BNB | setups 5,807, target reached normally 56% | setups 20,354, target reached normally 55% | — |
-| ZEC | setups 5,713, target reached normally 56% | setups 18,833, target reached normally 56% | — |
+| DOGE | setups 5,977, target reached normally 57% | setups 20,440, target reached normally 55% | — |
+| XRP | setups 5,854, target reached normally 57% | setups 20,515, target reached normally 55% | — |
+| ETH | setups 5,877, target reached normally 55% | setups 21,234, target reached normally 56% | — |
+| BTC | setups 6,012, target reached normally 57% | setups 21,825, target reached normally 56% | — |
+| SOL | setups 5,877, target reached normally 56% | setups 20,754, target reached normally 56% | — |
+| NEAR | setups 5,767, target reached normally 58% | setups 20,788, target reached normally 56% | — |
+| HYPE | setups 5,944, target reached normally 57% | setups 20,586, target reached normally 56% | — |
+| BNB | setups 5,799, target reached normally 55% | setups 20,644, target reached normally 55% | — |
+| ZEC | setups 5,680, target reached normally 56% | setups 19,111, target reached normally 56% | — |
