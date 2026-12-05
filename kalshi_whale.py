@@ -1087,6 +1087,86 @@ def call_r(r):
 
 
 CALL_T = E("KW_CALL_T", 0.80)   # a ⭐ call needs ≥80% at a check-in (backtest: first call right ~88%, earlier and cheaper than 85%×2 min)
+# ⭐ self-tuning call bar (2026-12-05, user: "keep track of what % the call was at and if it was right or wrong … slowly
+# work down the percent you're able to call at"). Every minute the bot logs what the call rule sees (model %, Kalshi mid,
+# bid/ask) and every call logs the % it was made at and whether it was right. After each close the rule is replayed on
+# the last 21 days at bars 70-80%: the bar steps DOWN 2 points (at most once a day) only when the lower bar would have won
+# more often than its price after fees AND made money in BOTH the older and newer half of those days, with ≥60 calls in
+# each half and ≥75% right. It steps back UP at once when the current bar loses money on the newer half or live calls.
+ADAPT = E("KW_ADAPT_T", 1 if CRYPTO else 0) == 1
+CALL_T0, CALL_TMIN, CALL_TSTEP = CALL_T, E("KW_CALL_TMIN", 0.70), 0.02
+MIN_COLS = ("t1", "c", "tl", "p", "mid", "bid", "ask", "up")                              # minute_log.csv.gz (never change)
+CALL2_COLS = ("t1", "c", "up", "won", "ps", "ms", "px", "said", "tl", "bar")               # calls2_log.csv.gz (never change)
+_CT = {"t": 0, "rep": ""}
+
+
+def bar_replay(M, T):
+    """First minute per window the rule fires at bar T → DataFrame(won, cost, day)."""
+    up = M.p >= 0.5; ps = np.where(up, M.p, 1 - M.p); ms = np.where(up, M["mid"], 1 - M["mid"]); px = np.where(up, M.ask, 1 - M.bid)
+    ok = (ps >= T) & (ms >= T) & ((M["mid"] >= 0.5) == up) & (M.tl >= CALL_MINLEFT) & (px <= CALL_MAXP)
+    x = M.assign(won=(up == (M.up == 1)).astype(float), cost=px + feev(px))[ok].sort_values(["t1", "tl"], ascending=[True, False])
+    return x.groupby(["t1", "c"]).head(1)
+
+
+def callt_adapt(force=False):
+    global CALL_T
+    if not ADAPT: return
+    now = time.time()
+    if not force and now - _CT["t"] < 3600: return
+    _CT["t"] = now; st = load_json(f"{DATA}/callt.json", {"T": CALL_T0, "t": 0, "hist": []})
+    CALL_T = float(np.clip(st.get("T", CALL_T0), CALL_TMIN, CALL_T0))
+    M = read_gz(f"{DATA}/minute_log.csv.gz", list(MIN_COLS))
+    if not len(M): return
+    for k in MIN_COLS[2:]: M[k] = pd.to_numeric(M[k], errors="coerce")
+    M["t1"] = pd.to_numeric(M.t1, errors="coerce"); M = M.dropna()
+    M = M[M.t1 > now - 21 * 86400]; days = np.sort(M.t1.floordiv(86400).unique())
+    if len(days) < 6: _CT["rep"] = f"⭐ call bar {CALL_T:.0%} · self-tuning needs 6+ days of minute logs (have {len(days)})"; return
+    cut = days[len(days) // 2]; out = {}
+    for T in np.round(np.arange(CALL_T0, CALL_TMIN - 1e-9, -CALL_TSTEP), 2):
+        x = bar_replay(M, T); a, b = x[x.t1.floordiv(86400) < cut], x[x.t1.floordiv(86400) >= cut]
+        sc = lambda y: (len(y), float(y.won.mean()) if len(y) else 0.0, float(y.cost.mean()) if len(y) else 1.0,
+                        float((y.won - y.cost).sum() / y.cost.sum()) if len(y) else -1.0)
+        out[T] = (sc(a), sc(b))
+    good = lambda T: all(n >= 60 and w > c_ and pl > 0 and w >= 0.75 for n, w, c_, pl in out[T])
+    tgt = CALL_T0
+    for T in sorted(out, reverse=True):          # walk down from the base bar; stop at the first bar that fails
+        if not good(T): break
+        tgt = T
+    live = read_gz(f"{DATA}/calls2_log.csv.gz", list(CALL2_COLS))
+    lv = None
+    if len(live):
+        for k in ("t1", "won", "px", "bar"): live[k] = pd.to_numeric(live[k], errors="coerce")
+        lv = live[(live.t1 > now - 7 * 86400) & (live.bar <= CALL_T + 1e-9)].dropna(subset=["won", "px"])
+    cur = round(CALL_T, 2); nb = out.get(cur, (None, (0, 0, 1, -1)))[1]
+    live_bad = lv is not None and len(lv) >= 30 and float((lv.won - lv.px - feev(lv.px)).sum() / (lv.px + feev(lv.px)).sum()) < -0.02
+    new = cur
+    if cur < CALL_T0 and ((nb[0] >= 40 and nb[3] < 0) or live_bad): new = round(cur + CALL_TSTEP, 2)     # failing: step back up now
+    elif tgt < cur and now - st.get("t", 0) >= 20 * 3600: new = round(cur - CALL_TSTEP, 2)            # evidence: one step down a day
+    (a_, b_) = out.get(new, out[CALL_T0])
+    _CT["rep"] = (f"⭐ call bar {new:.0%} (lowest the last 21 days support: {tgt:.0%}) · replay at {new:.0%}: "
+                  f"older {a_[1]:.0%} right vs {a_[2] * 100:.0f}¢ ({a_[3]:+.1%}/$, n {a_[0]}) · newer {b_[1]:.0%} vs {b_[2] * 100:.0f}¢ ({b_[3]:+.1%}/$, n {b_[0]})")
+    if new != cur:
+        st["hist"] = (st.get("hist") or [])[-50:] + [dict(t=int(now), frm=cur, to=new, why="up: losing" if new > cur else "down: evidence")]
+        st.update(T=new, t=now); save_json(f"{DATA}/callt.json", st); CALL_T = new
+        notify(f"⭐ Call bar {'lowered' if new < cur else 'raised'} to {new:.0%} (was {cur:.0%})",
+               ("Calls will now come earlier and cheaper: " if new < cur else "Recent calls at the lower bar lost money, so calls wait for a surer price again: ")
+               + _CT["rep"] + "\nChecked again after every close; it moves 2 points at a time.", 3)
+
+
+if ADAPT: CALL_T = float(np.clip(load_json(f"{DATA}/callt.json", {}).get("T", CALL_T0), CALL_TMIN, CALL_T0))   # resume the tuned bar
+
+
+def calls_by_pct(L_=None):
+    """'⭐ Calls by % (21d): said 80-85% → right 86% (37) · …' from calls2_log: is the stated % honest?"""
+    d = read_gz(f"{DATA}/calls2_log.csv.gz", list(CALL2_COLS)) if ADAPT else pd.DataFrame()
+    if not len(d): return _CT["rep"]
+    for k in ("t1", "won", "said", "ms"): d[k] = pd.to_numeric(d[k], errors="coerce")
+    d = d[d.t1 > time.time() - 21 * 86400].dropna(subset=["won", "ms"])
+    bands = [(lo, hi, g) for lo, hi in ((0.70, 0.80), (0.80, 0.85), (0.85, 0.90), (0.90, 1.01)) if len(g := d[(d.ms >= lo) & (d.ms < hi)])]
+    txt = " · ".join(f"Kalshi {lo:.0%}-{min(hi, 1):.0%} at the call → right {g.won.mean():.0%} ({int(g.won.sum())}-{int(len(g) - g.won.sum())})" for lo, hi, g in bands)
+    return "\n".join(x for x in ((f"⭐ Calls by % (21d): {txt}" if txt else ""), _CT["rep"]) if x)
+
+
 CALL_STABLE = E("KW_CALL_STABLE", 0) == 1   # 1 = also require ≥ CALL_T a minute earlier (≈95% right but calls come at ~90¢)
 
 
@@ -1368,7 +1448,7 @@ def skip_why(L_, c, p, mid, q, sh):
         x = p5_core(c, tk, q)
         if x:
             hi, lo = x["m"] + _P5S["sh"] * (x["hi"] - x["m"]), x["m"] + _P5S["sl"] * (x["lo"] - x["m"])
-            if hi < CALL_T and lo > 1 - CALL_T: return SK_TAG + "quiet, unlikely to reach 80¢ in 5 min|"
+            if hi < CALL_T and lo > 1 - CALL_T: return SK_TAG + f"quiet, unlikely to reach {CALL_T * 100:.0f}¢ in 5 min|"
     except Exception as e: print("skip_why:", c, e, flush=True)
     return SK_TAG
 
@@ -2041,7 +2121,7 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
             sh["gated"], sh["gated_why"] = sh["setup"], ", under the bar" + (" (🧠 raised: live calls fell short)" if ll.get("bump", 0) > 0 else ""); return None
     if (max(p, 1 - p) >= CALL_T and max(m, 1 - m) >= CALL_T and (m >= 0.5) == bool(up)
             and (not CALL_STABLE or (max(pm, 1 - pm) >= CALL_T and (pm >= 0.5) == bool(up)))):
-        sh["first"] = dict(up=bool(up), ps=round(max(p, 1 - p), 3), tl=round(tl), setup=sh.get("setup"), t=time.time(),
+        sh["first"] = dict(up=bool(up), ps=round(max(p, 1 - p), 3), tl=round(tl), setup=sh.get("setup"), t=time.time(), bar=CALL_T, ms=round(max(m, 1 - m), 3),
                            px=round(px, 3) if px is not None else None, best=round(px, 3) if px is not None else None)
         sh.pop("gated", None); sh.pop("gated_why", None); return "new"
     return None
@@ -2506,15 +2586,15 @@ def heads_up(L_, R, c, tk, q, p, mid, sh):
     hs = sh.setdefault("heads", [])
     if (hs and hs[-1]["up"] == up) or len(hs) >= 3: return
     turn = bool(hs)
-    if not (ps >= HEAD_P and ms >= HEAD_M and (turn or mv >= HEAD_MV)) or (mid >= 0.5) != up: return
+    if not (ps >= min(HEAD_P, CALL_T - 0.06) and ms >= min(HEAD_M, CALL_T - 0.12) and (turn or mv >= HEAD_MV)) or (mid >= 0.5) != up: return
     bp = buy_px(L_, tk, up, q)
     if bp > CALL_MAXP or not live_ok(): return
     hs.append(dict(up=up, px=round(bp, 3), ms=round(ms, 3), ps=round(ps, 3), tl=round(tl, 1), turn=int(turn), t=now))
     sr = setup_rate(R, c, p, mid, q, bp)
-    body = [f"Early entry, not a ⭐ call yet (a call needs 80% on both the model and Kalshi): buy {d} ≤{cents(bp)}: " + strike_txt(c, q, up, now),
+    body = [f"Early entry, not a ⭐ call yet (a call needs {CALL_T:.0%} on both the model and Kalshi): buy {d} ≤{cents(bp)}: " + strike_txt(c, q, up, now),
             f"Odds: Kalshi's price is calibrated, so {d} at {cents(ms)} wins about {ms:.0%} of the time; the model says {ps:.0%}"
             + (f"; 🧪 setups like this won {sr[0]:.0%} ({sr[3]}/{sr[1]})" if sr and sr[1] >= 30 else "") + ".",
-            f"Cheaper than waiting for the call (calls come at ~85-90¢) but less sure. If it reaches 80% you get the ⭐ call push."]
+            f"Cheaper than waiting for the call (calls come at ~85-90¢) but less sure. If it reaches {CALL_T:.0%} you get the ⭐ call push."]
     if turn: body.insert(0, f"↩️ The lean turned: it was {'DOWN' if up else 'UP'} at {cents(hs[-2]['ms'])} earlier this window.")
     if (sp := spot_head(c, q.get("strike"))): body.append(f"Chart (12 min): {sp}")
     try:
@@ -2916,7 +2996,7 @@ def results_c(L_, t1, rows, send=True):
         L += [f"{'↩️' if h_.get('turn') else '📈'} {r['c']} early lean {'UP' if h_['up'] else 'DOWN'} ≤{cents(h_['px'])} {'✅' if h_['up'] == bool(r['up']) else '❌'}"
               for r in rows for h_ in r.get("heads") or []]
         if (ht := heads_txt(L_, rows)): L.append(ht)
-        tail = [line, lock_txt(L_), lean_line(L_), scalpc_txt(L_), pat_txt(L_)] + market_wl(L_) + ["", LEGEND]
+        tail = [line, lock_txt(L_), lean_line(L_), scalpc_txt(L_), pat_txt(L_)] + market_wl(L_) + ([calls_by_pct(L_)] if ADAPT else []) + ["", LEGEND]
         if not send: return n, k, L, [x for x in tail if x and x != LEGEND]   # bundled push adds the key once, at the bottom
         if OIL:
             notify(f"W/L {et(t1 - 900)}–{et(t1)}: ✅ {n} right, ❌ {k - n} wrong" + (f" · today {rec}" if rec else ""),
@@ -3199,6 +3279,7 @@ def live():
                 for b in CK:
                     if tl <= b and str(b) not in S["cp"] and tl > b - 2.5: S["cp"][str(b)] = [round(p, 4), round(mid, 4)]
                 p5_note(c, tk, q, now); p = live_cal(c, p, mid)
+                if ADAPT: S.setdefault("mn", []).append([round(tl, 2), round(p, 4), round(mid, 4), q["bid"], q["ask"]])   # ⭐ bar self-tuning
                 if CRYPTO: _LQ[c] = dict(q, tk=tk)   # 🧠 graded raw; shown corrected
                 if CRYPTO:
                     try: swing_note(L_, c, tk, q, now)
@@ -3351,6 +3432,10 @@ def settle(L_):
                 x["won"] = int((x["side"] == 1) == up); fl = f"{DATA}/pat_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
                 pd.DataFrame([x]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
         for b, (p, mid) in S["cp"].items(): log.append(dict(t=S["t1"], c=S["c"], left=int(b), p=p, mid=mid, up=int(up)))
+        if S.get("mn"):
+            fl = f"{DATA}/minute_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
+            pd.DataFrame([[S["t1"], S["c"]] + r_ + [int(up)] for r_ in S["mn"]], columns=MIN_COLS).to_csv(
+                fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
         for x in L_.scalps:
             if x.get("open") and x["tk"] == tk:
                 x.update(open=False, won=int(x["up"] == up)); fl = f"{DATA}/scalp_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
@@ -3370,6 +3455,11 @@ def settle(L_):
                 pd.DataFrame([dict(t1=S["t1"], c=S["c"], up=int(f_["up"]), won=int(f_["up"] == up), ps=f_["ps"], px=f_.get("px"), best=f_.get("best"),
                                    tl=f_["tl"], setup=st_[0], setup_n=st_[1], setup_k=st_[2], rev=int(bool(sh.get("sw"))))]).to_csv(
                     fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
+            if sh.get("first") and ADAPT:   # every call: the % it was made at (model, Kalshi, shown) and whether it was right
+                f_ = sh["first"]; st_ = f_.get("setup") or []; fl = f"{DATA}/calls2_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
+                said = st_[4] if len(st_) > 4 and st_[4] is not None else st_[0] if st_ else f_["ps"]
+                pd.DataFrame([[S["t1"], S["c"], int(f_["up"]), int(f_["up"] == up), f_["ps"], f_.get("ms"), f_.get("px"), said, f_["tl"], f_.get("bar", 0.80)]],
+                             columns=CALL2_COLS).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
             if sh.get("heads"):
                 fl = f"{DATA}/heads_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
                 pd.DataFrame([dict(t1=S["t1"], c=S["c"], **{k_: h_.get(k_) for k_ in HEAD_COLS[2:-1]}, won=int(h_["up"] == up)) for h_ in sh["heads"]],
@@ -3397,6 +3487,8 @@ def settle(L_):
         os.makedirs(DATA, exist_ok=True); p = f"{DATA}/live_preds.csv.gz"
         pd.DataFrame(log).to_csv(p, mode="ab", index=False, header=not os.path.exists(p), compression="gzip")
     live_learn()
+    try: callt_adapt()
+    except Exception as e: print("callt_adapt:", e, flush=True)
 
 
 def wl_txt(L_, c=None, since=None):
