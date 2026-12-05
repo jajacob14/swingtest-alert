@@ -1824,7 +1824,7 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
     lk_sub = f"hold to the close · {c} was {lk['z']:.1f} moves past the strike with {lk['tl']:.0f} min left · a loss costs ~25-30 wins" if lk else ""
     if ev_ == "new":
         bp = buy_px(L_, tk, up, q); st = sh.get("setup")
-        if OIL: call_push(L_, c, tk, q, p, live_mid(tk, mid), sh, bp)
+        sh["pushed"] = time.time()
         line = f"⭐ {c} · BUY {d}{whale_tag(L_, tk, up)} ≤{cents(bp)} {arrow(q, up)}" + tested(st)
         sub.append(sell_plan(bp, q["tl"], q["t1"]).replace(" → ", "", 1) + spread_note(q))
     elif f and ev_ in ("flip", "against"):
@@ -2568,7 +2568,7 @@ def strike_txt(c, q, up, now):
     return s
 
 
-def call_push(L_, c, tk, q, p, mid, sh, bp):
+def call_push(L_, c, tk, q, p, mid, sh, bp, send=True):
     """Oil style (2026-12-05): every new ⭐ call is its own push the moment it's made — what to buy, what it needs to
     happen, why, how sure, the live chart — so it lands before the price runs away. Once per call."""
     if not sh or sh.get("pushed"): return
@@ -2590,8 +2590,37 @@ def call_push(L_, c, tk, q, p, mid, sh, bp):
     if (pb := path5_txt(c, tk, q, up)): body.append(pb)
     if spread_note(q): body.append("Spread is wide right now: use a limit order at or under the price above.")
     body.append("Updates follow on this call if it gets shaky, flips, or is safe to hold — then the result right after the close.")
-    notify(f"{COIN_ICON.get(c, '')} {c}: BUY {d}{whale_tag(L_, tk, up)} ≤{cents(bp)} · {r:.0%} to hit by {et(q['t1'])} · {conf}",
-           "\n".join(body), 5, f"{WEB}/{K15[c].lower()}")
+    title = f"{COIN_ICON.get(c, '')} {c}: BUY {d}{whale_tag(L_, tk, up)} ≤{cents(bp)} · {r:.0%} to hit by {et(q['t1'])} · {conf}"
+    if not send: return title, body
+    notify(title, "\n".join(body), 5, f"{WEB}/{K15[c].lower()}")
+
+
+def ev_fix(sh, ev):
+    """A call made by the minute loop that hasn't been pushed yet is shown as NEW (⭐ BUY) on the sheet going out now."""
+    if sh and sh.get("unpushed") and sh.get("first") and ev not in ("flip", "against"):
+        sh.pop("unpushed", None); sh["pushed"] = time.time(); return "new"
+    return ev
+
+
+def flush_calls(L_):
+    """Calls made between sheets: ONE push per pass for every coin that crossed the bar (2026-12-05: 158 separate call
+    pushes in one 6-h run blew the ntfy budget and dropped later calls and results)."""
+    now = time.time(); items = []
+    for tk, sh in list(L_.shown.items()):
+        if not sh.get("unpushed") or not sh.get("first"): continue
+        sh.pop("unpushed", None); c = sh.get("c"); q = _LQ.get(c) or {}; f = sh["first"]
+        if q.get("tk") != tk or now >= sh["t1"] - 60: continue
+        bk = live_book(tk); mid = (bk[0] + bk[1]) / 2 if bk else (q["bid"] + q["ask"]) / 2
+        p = f["ps"] if f["up"] else 1 - f["ps"]; bp = buy_px(L_, tk, f["up"], q)
+        if bp > CALL_MAXP + 0.02: continue                                # ran away before the push could go out
+        t_b = call_push(L_, c, tk, q, p, mid, sh, bp, send=False)
+        if t_b: items.append((c, t_b))
+    if not items: return
+    if len(items) == 1:
+        c, (t, b) = items[0]; notify(t, "\n".join(b), 5, f"{WEB}/{K15[c].lower()}"); return
+    t = "⭐ BUY " + " · ".join(f"{c} " + tb[0].split(": BUY ", 1)[1].split(" · ")[0] for c, tb in items)    # "⭐ BUY BTC UP ≤86¢ · ETH DOWN ≤84¢"
+    notify(t, "\n\n".join(f"{COIN_ICON.get(c, '')} {c}\n" + "\n".join(b[:3] + [x for x in b[3:] if x.startswith("Chart")]) for c, (_, b) in items), 5,
+           f"{WEB}/{K15[items[0][0]].lower()}")
 
 
 def call_watch(L_, now):
@@ -2708,7 +2737,7 @@ def arrow(q, up):
 
 
 def board_c(L_, R, preds, b, closed=(), res=None):
-    swb, nob = [], []
+    swb, nob, newb = [], [], []
     pv = R.get("proven", {}); rows, bets, strong = [], [], []; early = False
     for c in [x for x in SHOW if x in preds]:
         p, mid, q, flow = preds[c]
@@ -2718,6 +2747,7 @@ def board_c(L_, R, preds, b, closed=(), res=None):
         if q.get("tk"): L_.shown[q["tk"]] = dict(c=c, t1=q["t1"], p=round(p, 4), mid=round(mid, 4), go=bool(go), ask=round(ask, 3), left=round(q["tl"]), v=3)
         ev0 = (note_call(L_.shown[q["tk"]], p, q["tl"], live_mid(q.get("tk"), mid), q.get("dmid1", 0.0), buy_px(L_, q["tk"], up, q),
                          setup_rate(R, c, p, mid, q, buy_px(L_, q["tk"], up, q))) if q.get("tk") else None)
+        if q.get("tk"): ev0 = ev_fix(L_.shown[q["tk"]], ev0)
         dot = last_dot(L_, c); early |= q["tl"] > 12.5
         if go:
             bets.append(f"{c} {d}")
@@ -2726,6 +2756,7 @@ def board_c(L_, R, preds, b, closed=(), res=None):
             if SELECT and CRYPTO and q.get("tk"):
                 sh_ = L_.shown[q["tk"]]
                 if ev0 == "new" or sh_.get("first"): strong.append(f"{c} {d}")
+                if ev0 == "new": newb.append(f"{c} {d} ≤{cents(buy_px(L_, q['tk'], up, q))}")
                 blk, scr = coin_block(L_, R, c, p, mid, q, ev0, sh_); rows += blk + scalp_sub(L_, c, q.get("tk"), scr); swb.append(scr); flow_of(L_, c, q.get("tk")); continue
             if SELECT:
                 txt, kind = sel_row(c, ev0, L_.shown[q["tk"]], p, mid, q, L_) if q.get("tk") else (None, "none")
@@ -2766,8 +2797,8 @@ def board_c(L_, R, preds, b, closed=(), res=None):
     lead = ((f"{'✅' if R_[0] == R_[1] else '🎯'} {R_[0]}/{R_[1]} {'calls ' if SELECT else ''}last · " if R_[1] else "no calls last · ") if R_ else "")
     if SELECT: tail = [LEGEND]
     if OIL and SELECT:
-        notify(f"All coins {et(b)}–{et(b + 900)} · skip list & in play · {pick}" + (f" · today {rec}" if rec else ""),
-               "\n".join(head + ([""] if head else []) + rows + [""] + tail), 4 if strong else 2); return
+        notify((f"⭐ BUY {', '.join(newb)} · " if newb else lead) + f"All coins {et(b)}–{et(b + 900)} · skip list & in play" + (f" · today {rec}" if rec else ""),
+               "\n".join(head + ([""] if head else []) + rows + [""] + tail), 5 if newb else 4 if strong else 3); return
     notify(f"{lead}📈 {et(b)} calls · {pick}" + (f" · today {rec}" if rec else "") + f" ({SESS_NAME[session(time.time())]})",
            "\n".join(head + ([""] if head else []) + rows + [""] + tail), 4 if strong else 2)
 
@@ -2969,7 +3000,7 @@ def update9_c(L_, R, upd, b):
         L_.shown[q["tk"]].update(p9=round(p, 4), mid9=round(mid, 4), go9=bool(go), ask9=round(ask, 3))
         if SELECT:
             sh = L_.shown[q["tk"]]; bpx = buy_px(L_, q["tk"], up, q)
-            lm = live_mid(q.get("tk"), mid); ev_ = note_call(sh, p, q["tl"], lm, q.get("dmid1", 0.0), bpx, setup_rate(R, c, p, lm, q, bpx)); f = sh.get("first")
+            lm = live_mid(q.get("tk"), mid); ev_ = ev_fix(sh, note_call(sh, p, q["tl"], lm, q.get("dmid1", 0.0), bpx, setup_rate(R, c, p, lm, q, bpx))); f = sh.get("first")
             if CRYPTO:
                 if f: calls.append(f"{c} {'UP' if f['up'] else 'DOWN'}{'🐋' if whale_tag(L_, q.get('tk'), f['up']) else ''}")
                 elif ev_ != "new": leans.append(f"{c} {'↑' if up else '↓'}{ps:.0%}")
@@ -3006,8 +3037,7 @@ def update9_c(L_, R, upd, b):
         head = ("🔒 " + ", ".join(calls)) if calls else "no call yet"
         if leans: head += " · leaning " + ", ".join(leans[:6])
         rows = arrange(rows) + ([""] + [tl_] if (tl_ := today_line(L_)) else [])
-        if newc and OIL: notify(f"🔄 {et(b)} · {m} · new: {', '.join(newc)} (sent) · {head}", "\n".join(rows), 3, link)   # oil style: the call had its own push
-        elif newc: notify(f"⭐ BUY {', '.join(newc)} · {m} · {et(b)}" + (f" · {head}" if calls and len(calls) > len(newc) else ""), "\n".join(rows), 5, link)   # lock-screen first: urgent
+        if newc: notify(f"⭐ BUY {', '.join(newc)} · {m} · {et(b)}" + (f" · {head}" if calls and len(calls) > len(newc) else ""), "\n".join(rows), 5, link)   # lock-screen first: urgent
         elif nflip: notify(f"🚨 {et(b)} · {m} · {nflip} reversal · {head}", "\n".join(rows), 4)
         else: notify(f"🔄 {et(b)} · {m} · {head}", "\n".join(rows), 3 if calls else 2)
     else:
@@ -3162,7 +3192,7 @@ def final_c(L_, R, fin, b):
         p, mid, q, flow = fin[c]; tk = q.get("tk"); sh = L_.shown.get(tk)
         if not sh or not on("board_update", c): continue
         up = p >= 0.5; d = "UP" if up else "DOWN"; ps = p if up else 1 - p; kp = mid if up else 1 - mid
-        L_.shown[tk].update(p5=round(p, 4), mid5=round(mid, 4)); bpx = buy_px(L_, tk, up, q); lm = live_mid(tk, mid); ev_ = note_call(L_.shown[tk], p, q["tl"], lm, q.get("dmid1", 0.0), bpx, setup_rate(R, c, p, lm, q, bpx)); f = L_.shown[tk].get("first")
+        L_.shown[tk].update(p5=round(p, 4), mid5=round(mid, 4)); bpx = buy_px(L_, tk, up, q); lm = live_mid(tk, mid); ev_ = ev_fix(L_.shown[tk], note_call(L_.shown[tk], p, q["tl"], lm, q.get("dmid1", 0.0), bpx, setup_rate(R, c, p, lm, q, bpx))); f = L_.shown[tk].get("first")
         if ps >= STRONG and TIERS and not SELECT: strong.append(f"{c} {d} {ps:.0%}")
         ch = " · ⚡ changed from board" if (sh["p"] >= 0.5) != up else ""
         if SELECT and CRYPTO:
@@ -3193,8 +3223,8 @@ def final_c(L_, R, fin, b):
     if SELECT: rows = arrange(rows)
     pick = (("🔒 " if SELECT else "⭐ ") + ", ".join(strong)) if strong else ("no call" if SELECT else "no strong picks")
     if SELECT and leans: pick += " · leaning " + ", ".join(leans[:6])
-    notify((f"⭐ BUY {', '.join(newf)} · " if newf and not OIL else "") + f"🏁 Final {et(b)} · {pick} · {'5' if OIL else '3-4' if COMPACT else '5'} min left" + (" · last call chance before the late swings" if OIL else ""),
-           "\n".join(rows + ([""] + tail if tail else [])), (3 if OIL else 5) if newf else 4 if flips else 3, f"{WEB}/{K15[list(fin)[0]].lower()}" if fin else None)
+    notify((f"⭐ BUY {', '.join(newf)} · " if newf else "") + f"🏁 Final {et(b)} · {pick} · {'5' if OIL else '3-4' if COMPACT else '5'} min left" + (" · last call chance before the late swings" if OIL else ""),
+           "\n".join(rows + ([""] + tail if tail else [])), 5 if newf else 4 if flips else 3, f"{WEB}/{K15[list(fin)[0]].lower()}" if fin else None)
 
 
 def u5_txt(L_):
@@ -3385,7 +3415,7 @@ def live():
                     up_ = p >= 0.5; bp = buy_px(L_, tk, up_, q)
                     if note_call(sh_, p, tl, mid, q.get("dmid1", 0.0), bp, setup_rate(R, c, p, mid, q, bp)) == "new":
                         sh_["called_t"] = now
-                        if OIL: call_push(L_, c, tk, q, p, live_mid(tk, mid), sh_, bp)
+                        if OIL: sh_["unpushed"] = True     # pushed below: on the sheet if one goes out this pass, else bundled
                         else:
                             txt, _ = sel_row(c, "new", sh_, p, mid, q)
                             notify(f"⭐ BUY {c} {'UP' if up_ else 'DOWN'} ≤{cents(bp)} · {round(tl)}m left · {et(q['t1'])}",
@@ -3453,19 +3483,20 @@ def live():
             upd = {ck: {c: v for c, v in u.items() if int(round(v[2]["t1"])) == b} for ck, u in upd.items()}
             fin = {c: v for c, v in fin.items() if int(round(v[2]["t1"])) == b}
             snap = lambda: save_json(f"{DATA}/state.json", {**L_.state(), "started": True, "digest_t": digest_t, "is_open": is_open})
-            if COMPACT and not OIL and preds and b not in boarded:   # opening push waits (≤ ~2 min) for the last window's results to bundle them
+            if COMPACT and preds and b not in boarded:   # opening push waits (≤ ~2 min) for the last window's results to bundle them
                 prev = b - 900; wait = any(int(S["t1"]) == prev for S in L_.snaps.values())
                 if wait and now < prev + 75: preds = {}
             if preds and b not in boarded and any(int(round(v["t1"])) == b for v in L_.shown.values()):
                 boarded.add(b); board_t[b] = 0; preds = {}       # restarted mid-window: this window's opening push already went out
             if preds and b not in boarded:
-                boarded.add(b); board_t[b] = now; res = L_.res_pend.pop(str(b - 900), None) if COMPACT and not OIL else None
+                boarded.add(b); board_t[b] = now; res = L_.res_pend.pop(str(b - 900), None) if COMPACT else None
                 board(L_, R, preds, b, [c for c in SHOW if is_open.get(c) is False], res); snap()
             for ck, u in sorted(upd.items(), reverse=True):
                 if u and b in boarded and (b, ck) not in updated:
                     updated.add((b, ck))
                     if now - board_t.get(b, 0) > 120: update9(L_, R, u, b); snap()   # no check-in right on top of the opening push
             if fin and b in boarded and b not in finaled: finaled.add(b); final_c(L_, R, fin, b); snap()
+            if OIL: flush_calls(L_)
             if now - settled_t > (15 if now % 900 < 180 else 60): settle(L_); settled_t = now; snap()   # fast right after a close   # a restart keeps what the board showed
             if _TR["R"] is not None: R = _TR["R"]; _TR["R"] = None; trained = now; print("live: retrained model swapped in", flush=True)
             if now - trained > 6 * 3600 and not _TR["busy"]: L_.flush(); bg_train(days=3); trained = now
@@ -3572,7 +3603,7 @@ def settle(L_):
         L_.snaps.pop(tk)
     for t1 in sorted(L_.res_pend):   # one results push per window, once every market in it is graded (or 10 min after close)
         if any(int(S["t1"]) == int(t1) for S in L_.snaps.values()) and now < int(t1) + 600: continue
-        if COMPACT and not OIL and now < int(t1) + 300: continue     # normally bundled into the next window's opening push (oil style: own W/L push)
+        if COMPACT and now < int(t1) + 300: continue     # normally bundled into the next window's opening push (oil style: own W/L push)
         results(L_, int(t1), L_.res_pend.pop(t1))
     if log:
         os.makedirs(DATA, exist_ok=True); p = f"{DATA}/live_preds.csv.gz"
@@ -3730,6 +3761,7 @@ def notify(title, body, prio=3, click=None):
     if not t: return
     if noise and sum(x[1] for x in _PUSHED) >= E("KW_NOISE_PUSH", 70): print("  (noise budget used: not pushed)", flush=True); return
     if len(_PUSHED) >= E("KW_DAILY_PUSH", 240): print("  (daily ceiling: not pushed)", flush=True); return
+    if prio < 4 and len(_PUSHED) >= E("KW_DAILY_PUSH", 240) - 40: print("  (near the ceiling: kept for calls/flips/locks, not pushed)", flush=True); return
     j = {"topic": t, "title": title, "message": body, "priority": prio, **({"click": click} if click else {})}
     if ntfy_post(j): _PUSHED.append((now, noise))
 
