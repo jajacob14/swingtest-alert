@@ -2018,7 +2018,8 @@ def live_locks(L_, now):
 
 
 # 🔐 LOCK FORMING + 🔄 PROJECTED FLIP (2026-12-05; user: separate pushes only for quick / projected-flip calls and markets
-# that are locks or trending to be one). Both read the coin's own live price against the strike (Kalshi lags it ~1-2 min).
+# that are locks or trending to be one). Both read the coin's own live price against the strike. (research_daily ticks,
+# 2026-12-05: Kalshi moves in the same ~6 s as a sharp coin move, so this is NOT a lag trade — the tests below are what count.)
 # research_lockform.py — 8-11 min left, the leader's coin ≥2.0 typical moves past the strike and further than 2 min ago,
 #   leader 80-92¢: crypto 193 picks won 93.3% @ 90¢ +2.9%/$ (older +3.3% / newer +2.5%) · crypto9 142 won 93.0% +2.6%/$
 #   (+3.4% / +1.9%); ~half went on to meet the later 🔐 rule — this is the same idea, 3 min earlier and ~5¢ cheaper.
@@ -2078,7 +2079,7 @@ def xcall_watch(L_, now):
             if xcall_muted("pf"): continue
             d = "UP" if up else "DOWN"; R_ = PF_REC
             notify(f"🔄 {c} PROJECTED FLIP: {c} crossed the strike, Kalshi still {'UP' if lead_up else 'DOWN'} {cents(lm)} · BUY {d} ≤{cents(ask)} · {tl:.0f} min left",
-                   f"{c} is now {-zl:.1f} typical moves {'above' if up else 'below'} the strike, but Kalshi still favors {'UP' if lead_up else 'DOWN'} at {cents(lm)} (Kalshi lags the coin ~1-2 min).\n"
+                   f"{c} is now {-zl:.1f} typical moves {'above' if up else 'below'} the strike, but Kalshi still favors {'UP' if lead_up else 'DOWN'} at {cents(lm)} — the coin has already crossed while the price hasn't caught up.\n"
                    f"Buy {d} ≤{cents(ask)} and hold to the {et(q['t1'])} close: " + strike_txt(c, q, up, now) + "\n"
                    f"Honest odds: tested {R_['w']} of {R_['n']} won ({R_['w'] / R_['n']:.0%}) at ~{R_['px']}¢, {R_['roi']} per $ on average. MOST of these lose; "
                    f"a win pays ~{(1 - ask) / max(ask, .01):.1f}× the stake. Small, fixed size only.\n"
