@@ -2453,23 +2453,97 @@ def call_watch(L_, now):
         ct = et(f.get("t") or sh["t1"] - 900); bought = f" (bought ≤{cents(f['px'])})" if f.get("px") else ""
         need = strike_txt(c, q, up, now); sp = spot_head(c, q.get("strike"))
         if 1 - sm >= REV_T and "flip" not in cw:
-            cw.append("flip")
+            cw.append("flip"); sh["lpx"], sh["lpt"] = round(sm, 3), now
             notify(f"🚨 {c}: FLIPPED, now {'DOWN' if up else 'UP'} {cents(1 - sm)} · SELL your {d} · {ct} call",
                    f"The {ct} call was BUY {d}{bought}: {need}\nKalshi now has the other side at {cents(1 - sm)} with {tl:.0f} min left — "
                    f"selling gets ~{cents(sb)}. Kalshi's price is calibrated: a side at {cents(1 - sm)} wins about that often.\n" + (f"Chart: {sp}" if sp else ""), 5, f"{WEB}/{K15[c].lower()}")
         elif sm < 0.50 and "risk" not in cw and "flip" not in cw:
             cw.append("risk")
+            sh["lpx"], sh["lpt"] = round(sm, 3), now
             if "adv" in sh.get("volw", []) and sm >= 0.30: continue      # 🌪️ swing-against push already gave this advice
             b = "<30" if sm < .3 else "30-50"; won, _ = VOL_ADV[(b, 0 if tl < 2 else 1 if tl < 5 else 2)]
             act = "HOLD (don't panic-sell)" if won > sb - fee(sb) + 0.01 else "SELL is slightly better" if won < sb - fee(sb) - 0.01 else "hold or sell: they've paid about the same"
             notify(f"⚠️ {c}: AT RISK, {d} down to {cents(sm)} · {ct} call",
                    f"The {ct} call was BUY {d}{bought}: {need}\nWith {tl:.0f} min left, calls in this spot still won {won:.0%}; selling now gets ~{cents(sb)}. 👉 {act}.\n"
                    + (f"Chart: {sp}" if sp else ""), 4, f"{WEB}/{K15[c].lower()}")
-        elif sm >= 0.95 and tl >= 2 and "safe" not in cw and "flip" not in cw:
-            cw.append("safe")
+        elif sm >= 0.95 and tl >= 2 and "safe" not in cw and "flip" not in cw and live_ok():
+            cw.append("safe"); sh["lpx"], sh["lpt"] = round(sm, 3), now
             notify(f"✅ {c}: HOLD TO THE END, winning ({cents(sm)}) · {ct} call",
                    f"The {ct} call was BUY {d}{bought}: {need}\n{tl:.0f} min left; it pays in full at the close. Selling now gets ~{cents(sb)}.\n"
                    + (f"Chart: {sp}" if sp else ""), 2)
+        else:   # 📊 every ≥10¢ move on an open call (≥90 s apart): the live number, the 5-min forecast, hold or sell
+            lp, lt = sh.get("lpx", f.get("px") or sm), sh.get("lpt", f.get("t") or 0)
+            if abs(sm - lp) < 0.10 or now - lt < 90 or tl < 1.5 or not live_ok(): continue
+            sh["lpx"], sh["lpt"] = round(sm, 3), now
+            pb = path5_txt(c, tk, dict(q, tl=tl), up) if q.get("tk") == tk else ""
+            notify(f"📊 {c} {d} call {'up' if sm > lp else 'down'} to {cents(sm)} (was {cents(lp)}) · {tl:.0f} min left · {ct} call",
+                   f"The {ct} call was BUY {d}{bought}: {need}\nSelling now gets ~{cents(sb)}; held to the close it pays $1 if right.\n"
+                   + (pb + "\n" if pb else "") + (f"Chart: {sp}" if sp else ""), 3)
+            continue
+
+
+_RUN_T0 = time.time()
+
+
+def live_ok(rsv=7):
+    """Extra live pushes (📈 leans, 📊 moves, ⚡ spikes, ✅ safe) go out only while this run's push budget still covers
+    every board, check-in, call and result left in the run (~6 h, ntfy.sh allows ~250/day per IP): calls never get starved."""
+    left_w = max(0.0, (_RUN_T0 + 355 * 60 - time.time()) / 900)
+    return E("KW_DAILY_PUSH", 240) - len(_PUSHED) > left_w * rsv + 5
+
+
+HEAD_P, HEAD_M, HEAD_MV = E("KW_HEAD_P", 0.70), E("KW_HEAD_M", 0.62), E("KW_HEAD_MV", 0.03)
+HEAD_COLS = ("t1", "c", "up", "px", "ms", "ps", "tl", "turn", "won")   # heads_log.csv.gz layout (never change)
+
+
+def heads_up(L_, R, c, tk, q, p, mid, sh):
+    """📈 Oil style early read (crypto, 2026-12-05: user wants more live forecasts of where it's heading, before the call):
+    the model ≥70% and Kalshi ≥62¢ on the same side and Kalshi moving that way → one push with the cheaper early price,
+    honest odds (Kalshi's price is calibrated) and the 5-min forecast. ↩️ when the lean turns. ≤3 per window."""
+    now = time.time(); tl = q["tl"]; up = p >= 0.5; d = "UP" if up else "DOWN"
+    if tl < 5 or holiday_now(): return
+    ps, ms = max(p, 1 - p), (mid if up else 1 - mid); mv = q.get("dmid3", 0.0) * (1 if up else -1)
+    hs = sh.setdefault("heads", [])
+    if (hs and hs[-1]["up"] == up) or len(hs) >= 3: return
+    turn = bool(hs)
+    if not (ps >= HEAD_P and ms >= HEAD_M and (turn or mv >= HEAD_MV)) or (mid >= 0.5) != up: return
+    bp = buy_px(L_, tk, up, q)
+    if bp > CALL_MAXP or not live_ok(): return
+    hs.append(dict(up=up, px=round(bp, 3), ms=round(ms, 3), ps=round(ps, 3), tl=round(tl, 1), turn=int(turn), t=now))
+    sr = setup_rate(R, c, p, mid, q, bp)
+    body = [f"Early entry, not a ⭐ call yet (a call needs 80% on both the model and Kalshi): buy {d} ≤{cents(bp)}: " + strike_txt(c, q, up, now),
+            f"Odds: Kalshi's price is calibrated, so {d} at {cents(ms)} wins about {ms:.0%} of the time; the model says {ps:.0%}"
+            + (f"; 🧪 setups like this won {sr[0]:.0%} ({sr[3]}/{sr[1]})" if sr and sr[1] >= 30 else "") + ".",
+            f"Cheaper than waiting for the call (calls come at ~85-90¢) but less sure. If it reaches 80% you get the ⭐ call push."]
+    if turn: body.insert(0, f"↩️ The lean turned: it was {'DOWN' if up else 'UP'} at {cents(hs[-2]['ms'])} earlier this window.")
+    if (sp := spot_head(c, q.get("strike"))): body.append(f"Chart (12 min): {sp}")
+    try:
+        if (z := zone_txt(c, q, up, now)): body.append(z)
+    except Exception as e: print("zone_txt:", e, flush=True)
+    if (pb := path5_txt(c, tk, q, up)): body.append(pb)
+    notify(f"{'↩️' if turn else '📈'} {c}: {'lean TURNED ' if turn else 'trending '}{d} · Kalshi {cents(ms)}, model {ps:.0%} · early ≤{cents(bp)} · {et(q['t1'])}",
+           "\n".join(body), 4, f"{WEB}/{K15[c].lower()}")
+
+
+def spike_watch(L_, now):
+    """⚡ Oil style 'SPIKE starting now': the coin itself (Coinbase, live) moves ≥2.5× its normal 5-min range.
+    One push per coin per direction per window, with what it means for the Kalshi sides and any open call."""
+    if not OIL: return
+    for tk, sh in list(L_.shown.items()):
+        c = sh.get("c"); tl = (sh.get("t1", 0) - now) / 60; q = _LQ.get(c) or {}
+        if not c or tl < 2 or q.get("tk") != tk: continue
+        h = spot_head(c, q.get("strike"))
+        if "⚡" not in h: continue
+        upm = "spiking up" in h; k = "u" if upm else "d"; sk = sh.get("spk", "")
+        if k in sk or not live_ok(): continue
+        sh["spk"] = sk + k; bk = live_book(tk); f = sh.get("first"); d = "UP" if upm else "DOWN"
+        um = (bk[0] + bk[1]) / 2 if bk else (q["bid"] + q["ask"]) / 2; sm = um if upm else 1 - um
+        L = [f"{c} is moving fast {'up' if upm else 'down'} right now: {h}",
+             f"Kalshi {d} side {cents(sm)} with {tl:.0f} min left: " + strike_txt(c, dict(q, t1=sh["t1"]), upm, now)]
+        if f: L.append(f"Your {'UP' if f['up'] else 'DOWN'} call ({et(f.get('t') or now)}): this move {'helps' if f['up'] == upm else 'works AGAINST'} it.")
+        if (pb := path5_txt(c, tk, q, upm)): L.append(pb)
+        L.append("A spike is live information, not a call: it shows where the price is being pushed this minute.")
+        notify(f"⚡ {c} SPIKE {d} starting now · {d} side {cents(sm)} · {tl:.0f} min left", "\n".join(L), 4, f"{WEB}/{K15[c].lower()}")
 
 
 def arrow(q, up):
@@ -2776,6 +2850,19 @@ def update9_c(L_, R, upd, b):
         notify(f"🔄 {et(b)} window · " + (f"{nflip} flipped" if nflip else f"{nch} changed" if nch else "no changes") + f" ({m})", "\n".join(rows), 2)
 
 
+def heads_txt(L_, rows):
+    """'📈 Early leans today 7-3 (Kalshi priced them ~70%)' — graded from heads_log + this window's rows."""
+    hl = getattr(L_, "hd", None)
+    if hl is None:
+        d = read_gz(f"{DATA}/heads_log.csv.gz"); hl = L_.hd = [] if not len(d) else [(float(a), int(b), float(m)) for a, b, m in zip(d.t1, d.won, d.ms)]
+        rows = ()   # settle already wrote this window's leans to the log
+    for r in rows:
+        for h_ in r.get("heads") or []: hl.append((float(r["t1"]), int(h_["up"] == bool(r["up"])), h_["ms"]))
+    t = [x for x in hl if x[0] > _today()]
+    if not t: return ""
+    w = sum(x[1] for x in t); return f"📈 Early leans today {w}-{len(t) - w} (Kalshi priced them ~{np.mean([x[2] for x in t]):.0%})"
+
+
 def results_c(L_, t1, rows, send=True):
     L = []; n = k = 0
     for r in sorted(rows, key=lambda r: SHOW.index(r["c"]) if r["c"] in SHOW else 99):
@@ -2826,6 +2913,9 @@ def results_c(L_, t1, rows, send=True):
         L += [f"🔐 {x['c']} {'UP' if x['up'] else 'DOWN'} {cents(x['px'])} lock {'✅' if x['won'] else '❌ flipped'}" for x in getattr(L_, "locks", []) if "won" in x and int(round(x["t1"])) == int(t1)]
         L += [f"🪙 {x['c']} {'UP' if x['up'] else 'DOWN'} 1¢ watch: bounced to {cents(x['best'])} {'✅' if x['best'] >= 0.05 - 1e-9 else '· no bounce'}" for x in getattr(L_, "penny", []) if "won" in x and int(round(x["t1"])) == int(t1)]
         L += [f"⏰ {x['c']} {'UP' if x['side'] else 'DOWN'} {cents(x['px'])} ({hr_txt(x['h'])} pattern) {'✅' if x['won'] else '❌'}" for x in L_.pat if "won" in x and int(round(x["t1"])) == int(t1)]
+        L += [f"{'↩️' if h_.get('turn') else '📈'} {r['c']} early lean {'UP' if h_['up'] else 'DOWN'} ≤{cents(h_['px'])} {'✅' if h_['up'] == bool(r['up']) else '❌'}"
+              for r in rows for h_ in r.get("heads") or []]
+        if (ht := heads_txt(L_, rows)): L.append(ht)
         tail = [line, lock_txt(L_), lean_line(L_), scalpc_txt(L_), pat_txt(L_)] + market_wl(L_) + ["", LEGEND]
         if not send: return n, k, L, [x for x in tail if x and x != LEGEND]   # bundled push adds the key once, at the bottom
         if OIL:
@@ -3074,7 +3164,7 @@ def live():
                     x.update(open=False, hit=int(x["best"] >= x["tgt"] - 1e-9)); fl = f"{DATA}/scalp_calls.csv.gz"; os.makedirs(DATA, exist_ok=True)
                     pd.DataFrame([{k_: x.get(k_) for k_ in SCALP_LOG_COLS}]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")  # fixed columns (an extra field broke the CSV on 2026-12-01)
             vol_watch(L_, now)
-            live_scalps(L_, now); live_bounces(L_, now); live_locks(L_, now); penny_watch(L_, now); swing_track(L_, now); call_watch(L_, now)
+            live_scalps(L_, now); live_bounces(L_, now); live_locks(L_, now); penny_watch(L_, now); swing_track(L_, now); call_watch(L_, now); spike_watch(L_, now)
             for tk_, sh_ in L_.shown.items():   # best price each locked call's side was sellable at after the call (take-profit check)
                 f_ = sh_.get("first")
                 if f_ and f_.get("best") is not None and now < sh_.get("t1", 0):
@@ -3135,6 +3225,9 @@ def live():
                                    txt + f"\n   ↳ 💵 ≤{cents(bp)}" + sell_plan(bp, tl, q["t1"]) + spread_note(q) + "\n\n" + LEGEND,
                                    5, f"{WEB}/{K15[c].lower()}")
                         save_json(f"{DATA}/state.json", {**L_.state(), "started": True, "digest_t": digest_t, "is_open": is_open})
+                if OIL and SELECT and sh_ and not sh_.get("first") and on("board_update", c):
+                    try: heads_up(L_, R, c, tk, q, p, live_mid(tk, mid), sh_)
+                    except Exception as e: print("heads_up:", e, flush=True)
                 kk = L_.T.get(tk)
                 if on("scalps", c) and (sc := scalp_check(L_, c, q, live_book(tk) or ((kk.bid, kk.ask) if kk and kk.fresh(now) else None))):
                     L_.scalps.append(sc)
@@ -3277,6 +3370,10 @@ def settle(L_):
                 pd.DataFrame([dict(t1=S["t1"], c=S["c"], up=int(f_["up"]), won=int(f_["up"] == up), ps=f_["ps"], px=f_.get("px"), best=f_.get("best"),
                                    tl=f_["tl"], setup=st_[0], setup_n=st_[1], setup_k=st_[2], rev=int(bool(sh.get("sw"))))]).to_csv(
                     fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
+            if sh.get("heads"):
+                fl = f"{DATA}/heads_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
+                pd.DataFrame([dict(t1=S["t1"], c=S["c"], **{k_: h_.get(k_) for k_ in HEAD_COLS[2:-1]}, won=int(h_["up"] == up)) for h_ in sh["heads"]],
+                             columns=HEAD_COLS).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
             if sh.get("flow"):
                 fl = f"{DATA}/flow_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
                 pd.DataFrame([dict(t1=S["t1"], c=S["c"], tk=tk, p=sh["p"], mid=sh["mid"], up=int(up), **sh["flow"])]).to_csv(
