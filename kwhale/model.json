@@ -1,7 +1,7 @@
 {
- "trained": 1796535334,
+ "trained": 1796576795,
  "flow_coverage": 0.996,
- "whale_events": 40908,
+ "whale_events": 40909,
  "weeks": {
   "windows": 11071,
   "test": {
