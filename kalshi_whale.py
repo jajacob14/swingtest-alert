@@ -1163,14 +1163,20 @@ if TUNE: CALL_T = float(np.clip(load_json(f"{DATA}/callt.json", {}).get("T", CAL
 # 🛡 CALL GUARD (2026-12-06; user: "it is constantly flipping and contradicting calls … constantly analyze calls made and
 # their accuracy at the end of each 15-min market … for all calls"). In 18 h of crypto: 247 calls, 80% right; calls at
 # ≤82¢ were right 71% and 31% of them got a 🚨 flip push; calls that got a flip push won 12%, the rest 100%.
-# After EVERY close the guard re-grades every call of the last 3 days by price band × minutes left, from two sources:
-# the live calls (calls2_log) and a replay of the call rule on every logged minute (minute_log). A band is BLOCKED (no
-# calls from it) while it is right < 85% or losing money after fees (≥15 live calls or ≥20 replayed); it unblocks by
-# itself once both sources are back above that. Each change is pushed, and every W/L shows the bands.
+# After EVERY close the guard re-grades the last 3 days of calls by price band × minutes left. A band is BLOCKED (no
+# calls from it) while it is right < 85% or losing > 3% per $ after fees; it is RESUMED once it is back to ≥ 87% right
+# and not losing > 1% (a gap so it doesn't flip-flop), and never within 60 min of being paused. Each change is pushed,
+# and every W/L shows the bands.
+# v2 (2026-12-07): v1 graded every call ever made, but most of those were made while the setup gate was off (before
+# 2026-12-06 22:03 UTC) and it paused every crypto band overnight. It now grades only calls the CURRENT rule makes: the
+# live calls whose setup score passes SETUP_GATE, plus the calls the guard itself held back (guard_log: graded at the
+# close as if they'd been sent, so a paused band can earn its way back). The bare-rule replay of every logged minute
+# (no setup gate, so harsher) is used only for a band with < 15 such calls.
 G_PX = ((0.0, 0.82, "≤82¢"), (0.82, 0.86, "83-86¢"), (0.86, 0.90, "87-90¢"), (0.90, 1.0, "91¢+"))
 G_TL = ((0.0, 7.0, "<7 min"), (7.0, 10.0, "7-10 min"), (10.0, 15.1, "10+ min"))
 G_MIN_RIGHT, G_DAYS = E("KW_GUARD_RIGHT", 0.85), E("KW_GUARD_DAYS", 3)
-_GUARD = {"blocked": {}, "txt": "", "t": 0}
+G_RESUME_RIGHT, G_BLOCK_PL, G_RESUME_PL, G_HOLD = G_MIN_RIGHT + 0.02, -0.03, -0.01, 3600
+_GUARD = {"blocked": {}, "since": {}, "txt": "", "t": 0}
 
 
 def gbands(px, tl):
@@ -1187,10 +1193,10 @@ def guard_block(px, tl):
 
 def call_guard(now):
     old = dict(_GUARD["blocked"]); since = now - G_DAYS * 86400; src = {}
-    lv = read_gz(f"{DATA}/calls2_log.csv.gz", list(CALL2_COLS))
+    lv = pd.concat([read_gz(f"{DATA}/{fn}", list(CALL2_COLS)) for fn in ("calls2_log.csv.gz", "guard_log.csv.gz")], ignore_index=True)
     if len(lv):
-        for k in ("t1", "won", "px", "tl"): lv[k] = pd.to_numeric(lv[k], errors="coerce")
-        lv = lv[lv.t1 > since].dropna(subset=["won", "px", "tl"])
+        for k in ("t1", "won", "px", "tl", "said"): lv[k] = pd.to_numeric(lv[k], errors="coerce")
+        lv = lv[(lv.t1 > since) & (lv.said.fillna(1.0) >= SETUP_GATE)].dropna(subset=["won", "px", "tl"])   # calls the current rule makes
         if len(lv): src["live"] = pd.DataFrame(dict(px=lv.px, tl=lv.tl, won=lv.won, cost=lv.px + feev(lv.px)))
     M = read_gz(f"{DATA}/minute_log.csv.gz", list(MIN_COLS))
     if len(M):
@@ -1207,29 +1213,32 @@ def call_guard(now):
             for key, g in d.groupby(f"k{lev}"):
                 stats.setdefault(key, {})[nm] = (len(g), float(g.won.mean()), float((g.won - g.cost).sum() / g.cost.sum()))
         for key, s_ in stats.items():
-            if key in blocked or not key.endswith(("(any time)", "(any price)", "min")) or \
-                    (lev == 1) != key.endswith("(any time)") or (lev == 2) != key.endswith("(any price)") or (lev == 0) != ("·" in key): continue
-            bad = [f"{n_} {w:.0%} right, {pl:+.0%}/$ on {n}" for n_, (n, w, pl) in s_.items()
-                   if n >= (15 if n_ == "live" else 20) and (w < G_MIN_RIGHT or pl < -0.03)]
-            if bad: blocked[key] = "; ".join(bad)
+            if key in blocked or (lev == 1) != key.endswith("(any time)") or (lev == 2) != key.endswith("(any price)") or (lev == 0) != ("·" in key): continue
+            nm = "live" if s_.get("live", (0,))[0] >= 15 else "replay" if s_.get("replay", (0,))[0] >= 20 else None
+            if not nm: continue                                # too few calls to judge: leave it as it was
+            n, w, pl = s_[nm]; was = key in old
+            bad = (w < G_RESUME_RIGHT or pl < G_RESUME_PL or now - _GUARD["since"].get(key, 0) < G_HOLD) if was else (w < G_MIN_RIGHT or pl < G_BLOCK_PL)
+            if bad: blocked[key] = f"{nm} {w:.0%} right, {pl:+.0%}/$ on {n}"
     grade(1)                                                   # price bands first
     bp = {k for k in blocked if k.endswith("(any time)")}
     grade(2, bp); grade(0, bp)                                 # timing bands judged on the calls still allowed
+    for k in set(old) - set(blocked):                          # a band with too few calls to judge stays as it was
+        if not any(src_n >= (15 if nm_ == "live" else 20) for nm_, (src_n, *_r) in stats.get(k, {}).items()): blocked[k] = old[k]
+    for k in blocked: _GUARD["since"].setdefault(k, now)
+    for k in set(_GUARD["since"]) - set(blocked): _GUARD["since"].pop(k)
     _GUARD.update(blocked=blocked, t=now)
     rows = [(k, s_) for k, s_ in stats.items() if "·" not in k] + sorted(((k, s_) for k, s_ in stats.items() if "·" in k and k in blocked))
-    _GUARD["txt"] = ("🛡 Call guard (last 3 days, re-checked after every close; right % live/replay (n)): " + " · ".join(
+    _GUARD["txt"] = (f"🛡 Call guard (last 3 days of calls passing today's rules, re-checked after every close; right % live/replay (n); pauses under "
+                     f"{G_MIN_RIGHT:.0%} or losing, resumes at {G_RESUME_RIGHT:.0%}): " + " · ".join(
         f"{'⛔' if k in blocked else '✓'} {k} " + "/".join(f"{v[1]:.0%}({v[0]})" for v in s_.values()) for k, s_ in rows)) if rows else ""
     new, gone = set(blocked) - set(old), set(old) - set(blocked)
     if (new or gone) and _GUARD.get("init"):
         notify(f"⭐ Call guard: {'paused ' + ', '.join(sorted(new)) if new else ''}{' · ' if new and gone else ''}{'resumed ' + ', '.join(sorted(gone)) if gone else ''}",
                ("\n".join(f"⛔ {k}: {blocked[k]}" for k in sorted(new)) + ("\n" if new else "") +
-                "\n".join(f"✅ {k}: back above {G_MIN_RIGHT:.0%} right and not losing" for k in sorted(gone))) +
-               "\n(live = real calls · replay = the call rule re-run on every logged minute; checked again after each close)", 3)
+                "\n".join(f"✅ {k}: back to {G_RESUME_RIGHT:.0%}+ right and not losing" for k in sorted(gone))) +
+               "\n(live = calls that pass today's rules, incl. ones the guard held back · replay = the bare call rule re-run on every logged minute,"
+               " used only when there are too few live calls; checked again after each close)", 3)
     _GUARD["init"] = True
-
-
-try: call_guard(time.time())          # bands are known from the first loop, not only after the first close
-except Exception as e: print("call_guard:", e, flush=True)
 
 
 def calls_by_pct(L_=None):
@@ -1252,6 +1261,8 @@ CALL_STABLE = E("KW_CALL_STABLE", 0) == 1   # 1 = also require ≥ CALL_T a minu
 # calls were bought above 90¢, 2 in 3 with under 8 min left; walk-forward: no gate = ~88¢ avg, ~87% right, same −2% per $).
 EARLY = E("KW_EARLY", 1 if CRYPTO else 0) == 1
 CALL_MAXP = E("KW_CALL_MAXP", 0.90 if EARLY else 0.99)   # price cap on a call (0.90 = skip calls that are already too expensive)
+try: call_guard(time.time())          # bands are known from the first loop, not only after the first close
+except Exception as e: print("call_guard:", e, flush=True)
 # 2026-12-05 (user: make the crypto bot read like oilalerts, call earlier, push live changes): crypto runs "oil style" —
 # every ⭐ call is its own push the minute a coin reaches the bar, each open call gets live ⚠️/🚨/✅ updates, results
 # come as their own W/L push right after the close, and the opening card is the skip list / in play.
@@ -2263,8 +2274,6 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
     if holiday_now(): return None                                          # 🎄 no new calls in holiday hours (existing calls still tracked)
     if px is not None and px > CALL_MAXP: return None
     if sh.get("gated") == "guard": sh.pop("gated", None); sh.pop("gated_why", None)
-    if px is not None and (gw := guard_block(px, tl)):                     # 🛡 a price/time band that's been calling badly
-        sh["gated"], sh["gated_why"] = "guard", gw; return None
     if SELECT and tl < CALL_MINLEFT: return None                           # too late to buy and take profit
     if sr is not None and max(p, 1 - p) >= CALL_T and max(m, 1 - m) >= CALL_T:
         ll = (_LL.get("calls") or {}).get(sh.get("c")) or {}
@@ -2276,6 +2285,11 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
             sh["gated"], sh["gated_why"] = sh["setup"], ", under the bar" + (" (🧠 raised: live calls fell short)" if ll.get("bump", 0) > 0 else ""); return None
     if (max(p, 1 - p) >= CALL_T and max(m, 1 - m) >= CALL_T and (m >= 0.5) == bool(up)
             and (not CALL_STABLE or (max(pm, 1 - pm) >= CALL_T and (pm >= 0.5) == bool(up)))):
+        if px is not None and (gw := guard_block(px, tl)):                 # 🛡 would be a call, but its band has been calling badly
+            sh["gated"], sh["gated_why"] = "guard", gw
+            sh.setdefault("gshadow", dict(up=bool(up), ps=round(max(p, 1 - p), 3), ms=round(max(m, 1 - m), 3), px=round(px, 3), tl=round(tl),
+                                          said=(sh.get("setup") or [None] * 5)[4], bar=CALL_T))   # graded at the close so the band can earn its way back
+            return None
         sh["first"] = dict(up=bool(up), ps=round(max(p, 1 - p), 3), tl=round(tl), setup=sh.get("setup"), t=time.time(), bar=CALL_T, ms=round(max(m, 1 - m), 3),
                            px=round(px, 3) if px is not None else None, best=round(px, 3) if px is not None else None)
         sh.pop("gated", None); sh.pop("gated_why", None); return "new"
@@ -3657,6 +3671,10 @@ def settle(L_):
                 f_ = sh["first"]; st_ = f_.get("setup") or []; fl = f"{DATA}/calls2_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
                 said = st_[4] if len(st_) > 4 and st_[4] is not None else st_[0] if st_ else f_["ps"]
                 pd.DataFrame([[S["t1"], S["c"], int(f_["up"]), int(f_["up"] == up), f_["ps"], f_.get("ms"), f_.get("px"), said, f_["tl"], f_.get("bar", 0.80)]],
+                             columns=CALL2_COLS).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
+            if (g_ := sh.get("gshadow")) and not sh.get("first") and ADAPT:   # 🛡 a call the guard held back, graded as if sent
+                fl = f"{DATA}/guard_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
+                pd.DataFrame([[S["t1"], S["c"], int(g_["up"]), int(g_["up"] == up), g_["ps"], g_["ms"], g_["px"], g_["said"], g_["tl"], g_["bar"]]],
                              columns=CALL2_COLS).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
             xs = [dict(x_, kind=k_) for k_ in ("lf", "pf") if (x_ := sh.get(k_))]
             if xs:
