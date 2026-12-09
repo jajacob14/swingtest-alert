@@ -1496,7 +1496,7 @@ def arrange(rows):
     """Card order (2026-12-03, user: 'calls first, all scalps together at the bottom'): the ⭐/🔒/🔐/🚨 calls with
     their details, then one short line per market with no call (its 📍 filler dropped; ⏰ picks and the 🔮 heading kept), then
     every live scalp / bounce / 1¢ watch in one 💸 section at the bottom."""
-    top, calls, no, sc, blocks, skip = [], [], [], [], [], {}
+    top, calls, no, sc, blocks, skip, sk_rows = [], [], [], [], [], {}, []
     for r in rows:
         for x in str(r).split("\n"):
             if x.startswith(SC_TAG): sc.append(x[len(SC_TAG):]); continue
@@ -1508,14 +1508,22 @@ def arrange(rows):
         if h.startswith(CALL_HEADS): calls += b
         elif h.startswith("🚫") and SK_TAG in h:      # 2026-12-04: oilalerts-style 👀 in play / 🙈 skip
             h0, why = h.split(SK_TAG, 1); nm = h0.split(" · ")[0].replace("🚫", "").strip()
-            if why:
-                k, _, dt_ = why.partition("|"); skip.setdefault(k, []).append(f"{nm} {dt_}".strip()); continue
-            no += [h0.replace("🚫", "👀", 1).replace(" · don't buy", " · no call yet", 1)] + [x for x in b[1:] if "⏰" in x or "🔮" in x]
+            k, dt_, pr = (why.split("|") + ["", ""])[:3]; pr = f" · {pr}" if pr else ""
+            subs = [x for x in b[1:] if "⏰" in x or "🔮" in x]
+            if k:                                     # 2026-12-09: skipped markets still show their lean + prediction
+                skip.setdefault(k, []).append(f"{nm} {dt_}".strip())
+                sk_rows.append([h0.replace("🚫", "🙈", 1).replace(" · don't buy", f" · skip ({k})", 1) + pr] + subs); continue
+            no += [h0.replace("🚫", "👀", 1).replace(" · don't buy", " · no call yet", 1) + pr] + subs
         elif h.startswith("🚫"): no += [h] + [x for x in b[1:] if "⏰" in x or "🔮" in x]   # 🔮 = where it's heading (2026-12-04)
         else: top += b
     out = top + calls
     if no: out += ([""] if calls else []) + (["👀 In play · no call yet, could still turn into one:"] if any(x.startswith("👀") for x in no) else []) + no
     if skip: out += ([""] if calls or no else []) + ["🙈 Skip · " + " · ".join(f"{k}: {', '.join(v)}" for k, v in skip.items())]
+    if skip:                                          # each skipped market's lean, prediction and 🔮 range (ntfy caps a push at 4 KB)
+        for r_ in sk_rows:
+            if len("\n".join(out + r_).encode()) > 2800: r_ = r_[:1]
+            if len("\n".join(out + r_).encode()) > 2800: break
+            out += r_
     if sc: out += ["", "━━ 💸 Scalps · quick in-and-out, small size ━━"] + sc
     return out
 
@@ -1529,21 +1537,38 @@ def skip_why(L_, c, p, mid, q, sh):
     ~5 min) · wide spread · quiet (the 🔮 table's 1-in-4 spike for either side stays under 80¢ over the next 5 min)."""
     if not SELECT: return ""
     if (sh or {}).get("first"): return SK_TAG
-    tk = q.get("tk"); up = p >= 0.5
+    tk = q.get("tk"); up = p >= 0.5; k, dt_, px = "", "", None
     try:
-        if not CRYPTO and holiday_now(): return SK_TAG + "holiday hours|"
-        if ((_LL.get("calls") or {}).get(c) or {}).get("off") and not EARLY: return SK_TAG + "🧠 paused (lost this week)|"
         px = buy_px(L_, tk, up, q) if tk else min(max(q["ask"] if up else 1 - q["bid"], 0.01), 0.99)
-        if px > min(CALL_MAXP, 0.95): return SK_TAG + f"decided|{cents(px)}"
-        if q.get("tl", 15) < CALL_MINLEFT: return SK_TAG + "too late for a call|"
-        yb, ya = live_book(tk) or (q["bid"], q["ask"])
-        if ya - yb >= 0.05: return SK_TAG + f"wide spread|{cents(ya - yb)}"
-        x = p5_core(c, tk, q)
-        if x:
-            hi, lo = x["m"] + _P5S["sh"] * (x["hi"] - x["m"]), x["m"] + _P5S["sl"] * (x["lo"] - x["m"])
-            if hi < CALL_T and lo > 1 - CALL_T: return SK_TAG + f"quiet, unlikely to reach {CALL_T * 100:.0f}¢ in 5 min|"
+        if not CRYPTO and holiday_now(): k = "holiday hours"
+        elif ((_LL.get("calls") or {}).get(c) or {}).get("off") and not EARLY: k = "🧠 paused (lost this week)"
+        elif px > min(CALL_MAXP, 0.95): k, dt_ = "decided", cents(px)
+        elif q.get("tl", 15) < CALL_MINLEFT: k = "too late for a call"
+        else:
+            yb, ya = live_book(tk) or (q["bid"], q["ask"])
+            if ya - yb >= 0.05: k, dt_ = "wide spread", cents(ya - yb)
+            elif (x := p5_core(c, tk, q)):
+                hi, lo = x["m"] + _P5S["sh"] * (x["hi"] - x["m"]), x["m"] + _P5S["sl"] * (x["lo"] - x["m"])
+                if hi < CALL_T and lo > 1 - CALL_T: k = f"quiet, unlikely to reach {CALL_T * 100:.0f}¢ in 5 min"
     except Exception as e: print("skip_why:", c, e, flush=True)
-    return SK_TAG
+    m = p if mid is None else mid; ps, ms = max(p, 1 - p), (m if up else 1 - m)
+    pred_note(c, tk, q, up, p, m, px, ("skip: " + k) if k else "in play", sh)
+    return SK_TAG + f"{k}|{dt_}|predicts {'UP' if up else 'DOWN'} · model {ps:.0%} · Kalshi {ms * 100:.0f}¢" + (f" · ask {cents(px)}" if px else "")
+
+
+# 📝 every lean the sheets show (calls, 👀 in play, 🙈 skipped) with its prediction, graded at the close (2026-12-09,
+# user: "even if the window is skipped include … the indications or calls predicted … for further backtesting and
+# improving models"). One row per market per sheet minute: pred_log.csv.gz.
+PRED_COLS = ("t", "t1", "c", "tk", "tl", "up", "p", "mid", "px", "st", "won")   # pred_log.csv.gz layout (never change)
+_PRED = {}
+
+
+def pred_note(c, tk, q, up, p, m, px, st, sh=None):
+    if not tk: return
+    rows = _PRED.setdefault(tk, []); tl = round(float(q.get("tl", 0)), 1)
+    if rows and abs(rows[-1]["tl"] - tl) < 0.75 and rows[-1]["st"] == st: return          # same sheet minute: once
+    rows.append(dict(t=round(time.time()), t1=q.get("t1"), c=c, tk=tk, tl=tl, up=int(up), p=round(float(p), 3), mid=round(float(m), 3),
+                     px=round(float(px), 3) if px is not None else None, st=st))
 
 
 def today_line(L_):
@@ -1926,6 +1951,10 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
         bp = buy_px(L_, tk, up, q)
         late = " · already " + cents(bp) + ", too late to buy" if EARLY and bp > CALL_MAXP and max(p, 1 - p) >= CALL_T else ""
         line = f"🚫 {c} · don't buy · {'↓DOWN' if not up else '↑UP'} {arrow(q, up)}" + late + gated_txt(sh, p, mid, q["tl"], c) + skip_why(L_, c, p, mid, q, sh)
+    if f or lk:                                       # 📝 calls / holds / locks are tabulated with the rest
+        try: pred_note(c, tk, q, f["up"] if f else lk["up"], p, mid if mid is not None else p, f.get("px") if f else lk["px"],
+                       ("call" if ev_ == "new" else "flipped" if ev_ in ("flip", "against") else "holding") if f else "lock", sh)
+        except Exception as e: print("pred_note:", c, e, flush=True)
     if lk and not line.startswith("🔐"): sub.insert(0, f"{lk_txt} · {lk_sub}")
     yb, ya = live_book(tk) or (q["bid"], q["ask"])
     if (pn := pattern_note(L_, c, q, tk)): sub.append(pn)
@@ -3652,6 +3681,10 @@ def settle(L_):
             if x.get("open") and x["tk"] == tk:
                 x.update(open=False, won=int(x["up"] == up)); fl = f"{DATA}/scalp_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
                 pd.DataFrame([{k_: v for k_, v in x.items() if k_ != "open"}]).to_csv(fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
+        if (pr_ := _PRED.pop(tk, None)):                                   # 📝 every shown lean/prediction, graded
+            fl = f"{DATA}/pred_log.csv.gz"; os.makedirs(DATA, exist_ok=True)
+            pd.DataFrame([dict(r_, won=int(r_["up"] == up)) for r_ in pr_], columns=PRED_COLS).to_csv(
+                fl, mode="ab", index=False, header=not os.path.exists(fl), compression="gzip")
         sh = L_.shown.pop(tk, None)
         if sh:   # grade exactly what the board showed: its lean, and whether it said BET
             ok = int((sh["p"] >= 0.5) == up)
