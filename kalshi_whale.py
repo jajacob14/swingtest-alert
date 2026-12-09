@@ -1551,7 +1551,7 @@ def skip_why(L_, c, p, mid, q, sh):
                 hi, lo = x["m"] + _P5S["sh"] * (x["hi"] - x["m"]), x["m"] + _P5S["sl"] * (x["lo"] - x["m"])
                 if hi < CALL_T and lo > 1 - CALL_T: k = f"quiet, unlikely to reach {CALL_T * 100:.0f}¢ in 5 min"
     except Exception as e: print("skip_why:", c, e, flush=True)
-    m = p if mid is None else mid; ps, ms = max(p, 1 - p), (m if up else 1 - m)
+    m = live_mid(tk, p if mid is None else mid); ps, ms = max(p, 1 - p), (m if up else 1 - m)   # same live book as the ask
     pred_note(c, tk, q, up, p, m, px, ("skip: " + k) if k else "in play", sh)
     return SK_TAG + f"{k}|{dt_}|predicts {'UP' if up else 'DOWN'} · model {ps:.0%} · Kalshi {ms * 100:.0f}¢" + (f" · ask {cents(px)}" if px else "")
 
