@@ -1,48 +1,47 @@
 # Kalshi commodity 15-min model report
-Trained 2026-12-09 13:10 ET
+Trained 2026-12-10 00:43 ET
 
 Model = Kalshi's own price + what it misses (quote changes, spread, volume, order flow, big-money flow, time left, session, market).
 **Weeks** = trained on the older 70% of the last 3 weeks, tested on the newest 30%. **Months** = trained on the 3 weeks, tested on older months it never saw. Edge bets buy at the ask + fee when the model beats it by 4+ pts (≤70¢), held to settlement.
-Order-flow coverage: 100% of rows · commodity whale events on file: 45918
+Order-flow coverage: 100% of rows · commodity whale events on file: 46876
 
 | Market | Weeks test | Months test | Proven |
 |---|---|---|---|
-| GOLD | 398 windows · right 74% vs Kalshi 74% · logloss 0.5288 vs 0.5288 | 3977 windows · right 74% vs Kalshi 74% · logloss 0.5062 vs 0.5061 | — |
-| SILVER | 398 windows · right 76% vs Kalshi 76% · logloss 0.503 vs 0.5029 | 3961 windows · right 74% vs Kalshi 74% · logloss 0.5126 vs 0.512 | — |
-| WTI | 443 windows · right 72% vs Kalshi 72% · logloss 0.5286 vs 0.5277 | 4275 windows · right 75% vs Kalshi 75% · logloss 0.5047 vs 0.5043 | — |
-| BRENT | 442 windows · right 72% vs Kalshi 73% · logloss 0.5356 vs 0.5367 | 1971 windows · right 75% vs Kalshi 75% · logloss 0.4974 vs 0.4973 | — |
-| COPPER | 399 windows · right 74% vs Kalshi 74% · logloss 0.5049 vs 0.5044 | 3960 windows · right 76% vs Kalshi 76% · logloss 0.4934 vs 0.4929 | — |
-| NATGAS | 443 windows · right 76% vs Kalshi 76% · logloss 0.4759 vs 0.4764 | 4275 windows · right 75% vs Kalshi 75% · logloss 0.5025 vs 0.5015 | — |
-| PALLADIUM | 400 windows · right 74% vs Kalshi 74% · logloss 0.5357 vs 0.5365 | 2852 windows · right 75% vs Kalshi 75% · logloss 0.5021 vs 0.502 | — |
-| PLATINUM | 399 windows · right 77% vs Kalshi 77% · logloss 0.4731 vs 0.4733 | 3207 windows · right 74% vs Kalshi 74% · logloss 0.5088 vs 0.5086 | — |
+| GOLD | 397 windows · right 74% vs Kalshi 74% · logloss 0.5284 vs 0.5288 | 3993 windows · right 74% vs Kalshi 74% · logloss 0.5057 vs 0.5057 | — |
+| SILVER | 397 windows · right 76% vs Kalshi 76% · logloss 0.4911 vs 0.4904 | 3977 windows · right 74% vs Kalshi 74% · logloss 0.5125 vs 0.5121 | — |
+| WTI | 442 windows · right 73% vs Kalshi 73% · logloss 0.5214 vs 0.5203 | 4296 windows · right 75% vs Kalshi 75% · logloss 0.5051 vs 0.5046 | — |
+| BRENT | 447 windows · right 74% vs Kalshi 74% · logloss 0.5187 vs 0.5202 | 2017 windows · right 75% vs Kalshi 75% · logloss 0.497 vs 0.497 | — |
+| COPPER | 398 windows · right 74% vs Kalshi 75% · logloss 0.4966 vs 0.4966 | 3975 windows · right 76% vs Kalshi 76% · logloss 0.4936 vs 0.493 | — |
+| NATGAS | 442 windows · right 75% vs Kalshi 75% · logloss 0.4791 vs 0.4783 | 4296 windows · right 75% vs Kalshi 75% · logloss 0.5024 vs 0.5017 | — |
+| PALLADIUM | 398 windows · right 74% vs Kalshi 74% · logloss 0.5233 vs 0.5244 | 2893 windows · right 75% vs Kalshi 75% · logloss 0.5013 vs 0.5012 | — |
+| PLATINUM | 398 windows · right 78% vs Kalshi 78% · logloss 0.463 vs 0.4633 | 3248 windows · right 75% vs Kalshi 75% · logloss 0.5074 vs 0.5072 | — |
 
-**All weeks:** 3322 windows · right 74% vs Kalshi 74% · logloss 0.5109 vs 0.511
+**All weeks:** 3319 windows · right 75% vs Kalshi 75% · logloss 0.503 vs 0.503
 
-**All months:** 28478 windows · right 75% vs Kalshi 75% · logloss 0.5038 vs 0.5034
+**All months:** 28695 windows · right 75% vs Kalshi 75% · logloss 0.5035 vs 0.5032
 
 | Month | Result |
 |---|---|
-| 2026-08 | 63 windows · right 85% vs Kalshi 84% · logloss 0.4262 vs 0.4307 |
-| 2026-09 | 6734 windows · right 74% vs Kalshi 74% · logloss 0.5089 vs 0.5083 |
-| 2026-10 | 12146 windows · right 74% vs Kalshi 75% · logloss 0.5058 vs 0.5055 |
-| 2026-11 | 9535 windows · right 75% vs Kalshi 75% · logloss 0.498 vs 0.4975 |
+| 2026-09 | 6671 windows · right 74% vs Kalshi 74% · logloss 0.5093 vs 0.5088 |
+| 2026-10 | 12146 windows · right 75% vs Kalshi 75% · logloss 0.5056 vs 0.5055 |
+| 2026-11 | 9878 windows · right 75% vs Kalshi 75% · logloss 0.4968 vs 0.4963 |
 
-Strongest signals: `m_PALLADIUM` -0.029, `m_NATGAS` +0.028, `tleft` -0.025, `dmid5` +0.024, `m_BRENT` +0.018
+Strongest signals: `m_PALLADIUM` -0.030, `m_NATGAS` +0.026, `dmid5` +0.025, `tleft` -0.024, `m_BRENT` +0.018
 
 ## Cheap-spike alerts
 Contracts at 20¢ or less, 2-13 min left. Buy at the ask + fee, sell at 2x (at least +10¢) if the bid gets there before the close, otherwise hold to settlement. Alert when expected profit ≥ 3¢ per contract.
 
 | Market | Weeks test | Months test | Proven |
 |---|---|---|---|
-| GOLD | setups 1,653, target reached normally 24% | setups 16,135, target reached normally 20% | — |
-| SILVER | setups 1,597, target reached normally 24% | setups 16,065, target reached normally 21% | — |
-| WTI | setups 1,641, target reached normally 18% | setups 17,542, target reached normally 20% | — |
-| BRENT | setups 1,976, target reached normally 17% | setups 8,871, target reached normally 16% | — |
-| COPPER | setups 1,821, target reached normally 20% | setups 18,501, target reached normally 15% | — |
-| NATGAS | setups 2,039, target reached normally 14% | setups 18,706, target reached normally 16% | — |
-| PALLADIUM | setups 1,605, target reached normally 19% | setups 12,040, target reached normally 15% | — |
-| PLATINUM | setups 1,933, target reached normally 19% | setups 13,573, target reached normally 16% | — |
+| GOLD | setups 1,654, target reached normally 24% | setups 16,224, target reached normally 20% | — |
+| SILVER | setups 1,630, target reached normally 23% | setups 16,122, target reached normally 21% | — |
+| WTI | setups 1,628, target reached normally 18% | setups 17,597, target reached normally 20% | — |
+| BRENT | setups 1,984, target reached normally 16% | setups 9,040, target reached normally 16% | — |
+| COPPER | setups 1,838, target reached normally 20% | setups 18,559, target reached normally 15% | — |
+| NATGAS | setups 2,012, target reached normally 14% | setups 18,793, target reached normally 16% | — |
+| PALLADIUM | setups 1,625, target reached normally 18% | setups 12,225, target reached normally 15% | — |
+| PLATINUM | setups 1,968, target reached normally 18% | setups 13,811, target reached normally 16% | — |
 
-**All weeks:** setups 14,265, target reached normally 19%
+**All weeks:** setups 14,339, target reached normally 19%
 
-**All months:** setups 121,433, target reached normally 18%
+**All months:** setups 122,371, target reached normally 18%
