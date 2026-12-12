@@ -35,7 +35,7 @@
   "PLATINUM": "KXPLATINUM15M-26DEC111630-30",
   "PALLADIUM": "KXPALLADIUM15M-26DEC111645-45"
  },
- "skipslot": "2026-12-12 05:01",
+ "skipslot": "2026-12-12 05:16",
  "lpos": {},
  "skipped": {
   "12:00\u201312:15": [
@@ -939,7 +939,7 @@
   "BRENT": "KXBRENT15M-26NOV022145-45",
   "WTI": "KXWTI15M-26NOV022000-00"
  },
- "scoreslot": "2026-12-12 05:00",
+ "scoreslot": "2026-12-12 05:15",
  "live_min": {
   "BRENT": 207,
   "WTI": 207,
@@ -9655,7 +9655,7 @@
    }
   }
  },
- "boardslot": "05:00",
+ "boardslot": "05:10",
  "kp": {
   "BRENT": {
    "p": 0.754,
