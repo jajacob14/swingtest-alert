@@ -46,7 +46,11 @@ def report(X, title):
                   ("8-14 min left", lambda Y: Y.tl >= 8), ("paid < 40¢", lambda Y: Y.px < 0.40), ("paid 40-70¢", lambda Y: (Y.px >= 0.40) & (Y.px < 0.70)),
                   ("paid 70-95¢", lambda Y: (Y.px >= 0.70) & (Y.px <= 0.95)), ("side = DOWN", lambda Y: Y.side < 0), ("side = UP", lambda Y: Y.side > 0),
                   ("fair ≥ 70% (clear favourite)", lambda Y: Y.fs >= 0.70), ("spot moved toward it (last min)", lambda Y: Y.mom >= 0.5),
-                  ("Kalshi hasn't moved (|Δ| ≤ 2¢)", lambda Y: Y.km.abs() <= 0.02)):
+                  ("Kalshi hasn't moved (|Δ| ≤ 2¢)", lambda Y: Y.km.abs() <= 0.02),
+                  ("DOWN · 4-8 min left", lambda Y: (Y.side < 0) & (Y.tl >= 4) & (Y.tl < 8)),
+                  ("DOWN · 3-8 min left", lambda Y: (Y.side < 0) & (Y.tl >= 3) & (Y.tl < 8)),
+                  ("DOWN · 4-8 · paid 40-70¢", lambda Y: (Y.side < 0) & (Y.tl >= 4) & (Y.tl < 8) & (Y.px >= 0.40) & (Y.px < 0.70)),
+                  ("DOWN · 1-14 min left", lambda Y: (Y.side < 0) & (Y.tl >= 1))):
         line(nm, first_pick(X, th, f), days)
     for c, G in X.groupby("c"): line(f"coin {c}", first_pick(G, th), days)
 
