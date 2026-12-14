@@ -808,7 +808,8 @@ def terminal(c, out, now):
     o = run_engine(c, out, now, comm, age); P = EP[GROUP[c]]
     side = o.get("side"); word = side or "STAY OUT"; fired = [o["branch"]] if side and o.get("branch") else []
     k = o.get("called") or {}
-    if k.get("flipped"): fired.append("FLIP")
+    if side: fired.append("HOLD")
+    out["trouble"] = bool(k.get("flipped"))
     why = o.get("why") or ""
     bc, lk, lg = out.get("bot") or {}, out.get("lock") or {}, out.get("lag") or {}
     if bc.get("kind") in ("CALL", "HOLDING", "LOCK", "FLIPPED") and bc.get("side"): old = dict(side=bc["side"], txt=bc["line"])

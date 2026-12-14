@@ -1,8 +1,9 @@
 """Signal engine for the live terminal (2026-12-14), framed like the KALSHIX 15M terminal the user recorded — built fresh, not
 the old bots' models. One snapshot of a 15-min window in, one decision out:
 
-  SELECTION STACK  TREND › SCORER › LAG › RETEST › FALLBACK   (first branch that fires makes the call; the call locks)
-                   FLIP                                        (after a call: the other side has clearly taken over)
+  SELECTION STACK  TREND › SCORER › LAG › RETEST › FALLBACK   (first branch that fires makes the call)
+                   HOLD     the call is FINAL for the window: it never switches sides (user, 2026-12-14). If the other
+                            side clearly takes over it is flagged "in trouble", but no new call is made.
   GATE ARRAY       EXECUTION · DATA FRESHNESS · PRESSURE VETO · REGIME 1H · MAJORITY SIGNS · SIGMA   (any 'bad' gate blocks)
 
 Inputs are the same numbers the dashboard shows: the window's σ distance (z = ln(price / target) / (σ·√(min left − 0.5)),
@@ -102,12 +103,12 @@ def step(x, p, st):
         if st.get("touch") is not None and st["touch"] - tl > 3: st["touch"] = None
     out = dict(word="STAY OUT", side=None, branch=None, why="", gates=[], blocked=[], called=st.get("call"))
     c = st.get("call")
-    if c:                                                                 # the first call locks; only a clear flip changes it
+    if c:                                                                 # the call is final: it never switches sides
         other = "DOWN" if c["side"] == "UP" else "UP"; O = _sides(x)[other]
         if O["z"] is not None and O["k"] is not None and O["z"] >= p["flip_z"] and O["k"] >= p["flip_k"] and not c.get("flipped"):
-            c["flipped"] = dict(tl=tl, side=other); out["flip"] = other
+            c["flipped"] = dict(tl=tl, side=other); out["flip"] = other            # flagged only; the call stays
         out.update(word=c["side"], side=c["side"], branch=c["branch"], why=f"called {c['side']} at {c['ask'] * 100:.0f}¢ via {c['branch']} with {c['tl']:.1f} min left"
-                   + (f" · 🚨 {c['flipped']['side']} took over with {c['flipped']['tl']:.1f} min left" if c.get("flipped") else ""))
+                   + (f" · final, never switches" if not c.get("flipped") else f" · 🚨 in trouble since {c['flipped']['tl']:.1f} min left (the call stays {c['side']})"))
         out["gates"] = gates(x, c["side"], p); return out
     lo, hi = p["win"]
     cand = []

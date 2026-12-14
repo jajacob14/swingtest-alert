@@ -416,9 +416,10 @@ function render(s) {
   $("why").style.display = closed || !V.why || (s.story || []).length ? "none" : "";
   $("vmeta").textContent = coin + (V.called_min ? ` · called min ${V.called_min}` : "");
   const chips = [];
-  (V.fired || []).forEach(f => chips.push(`<span class="chip ${f === "TREND" ? "" : "f-" + side}">${esc(f)}</span>`));
+  (V.fired || []).filter(f => f !== "HOLD").forEach(f => chips.push(`<span class="chip ${f === "TREND" ? "" : "f-" + side}">${esc(f)}</span>`));
   const EG = s.eng || {};
-  if (V.called_min) chips.push(`<span class="chip lk">● called min ${V.called_min} · holds this round</span>`);
+  if (V.called_min) chips.push(`<span class="chip lk">● called min ${V.called_min} · final, never switches</span>`);
+  if (V.called_min && s.trouble) chips.push(`<span class="chip lean">🚨 in trouble · the call stays ${esc(side)}</span>`);
   else if (!side && EG.lean) chips.push(`<span class="chip lean">${esc(EG.lean_branch || "")} → ${esc(EG.lean)}${(EG.blocked || []).length ? " · blocked" : " · waiting for the call window"}</span>`);
   else if (!side && LN) chips.push(`<span class="chip lean">live lean ${esc(LN.side)} ${(LN.p * 100).toFixed(0)}% · ${esc(LN.strength)}${LN.agree ? "" : " · signals split"} · not a bot call</span>`);
   else if (!side) chips.push(`<span class="chip">no branch fired</span>`);
@@ -437,8 +438,8 @@ function render(s) {
   $("lagbox").innerHTML = LG && LG.on ? `<div class="lagon"><b class="h">⏱ LAG · ${esc(LG.side)} ${(LG.disc * 100).toFixed(0)}¢ CHEAP</b> — Kalshi asks <b>${c0(LG.ask)}</b>, the bot's model says <b>${pct(LG.model)}</b>
      ${LG.since != null ? `· cheap for ${LG.since.toFixed(0)}s` : ""} <span class="dim">· ${esc(s.lag_note || "")}</span></div>` : "";
   const F = V.fired || [];
-  $("stack").innerHTML = ["TREND", "SCORER", "LAG", "RETEST", "FALLBACK", "FLIP"].map(k => `<span class="s ${F.includes(k) && side ? "on-" + side : !side && EG.lean_branch === k ? "pend" : ""}">${k}</span>`).join('<span class="sep">›</span>')
-    + `<span class="rt">FIRST CALL HOLDS · 🚨 ON FLIPS</span>`;
+  $("stack").innerHTML = ["TREND", "SCORER", "LAG", "RETEST", "FALLBACK", "HOLD"].map(k => `<span class="s ${F.includes(k) && side ? "on-" + side : !side && EG.lean_branch === k ? "pend" : ""}">${k}</span>`).join('<span class="sep">›</span>')
+    + `<span class="rt">THE CALL IS FINAL · NEVER SWITCHES SIDES</span>`;
   const comm = group === "commodity";
   $("spl").textContent = comm ? `${coin} · PYTH ≈ (KALSHI-IMPLIED, LIVE)` : coin + " SPOT"; $("spsrc").textContent = comm ? `settles on Pyth's 1-min close · per ${s.unit || ""}` : `coinbase ${coin}-usd`;
   if (comm) {
@@ -527,7 +528,7 @@ function render(s) {
   const ra = logSrc === "E" ? {w: ER.aw, l: ER.al} : s.record_all;
   $("rec").innerHTML = `<span class="up">W ${rc.w}</span> · <span class="dn">L ${rc.l}</span>` + (n ? ` · ${(rc.w / n * 100).toFixed(0)}%` : "") + (ra ? ` <span class="dim">· all ${group === "crypto" ? "coins" : "markets"} ${ra.w}-${ra.l} (12 h)</span>` : "");
   $("lgE").className = logSrc === "E" ? "on" : ""; $("lgB").className = logSrc === "B" ? "on" : "";
-  const CL = logSrc === "E" ? (s.eng_calls || []).map(x => Object.assign({}, x, {branch: x.branch + (x.flip ? " · 🚨" + x.flip : "")})) : (s.calls || []);
+  const CL = logSrc === "E" ? (s.eng_calls || []).map(x => Object.assign({}, x, {branch: x.branch + (x.flip ? " · 🚨 in trouble" : "")})) : (s.calls || []);
   $("calls").innerHTML = CL.map(x => {
     const rd = x.tk ? x.tk.split("-").slice(1).join("-") : fmtT(x.t1);
     const tp = x.peak != null && x.peak >= .9;

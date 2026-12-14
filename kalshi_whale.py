@@ -2195,7 +2195,8 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
         line = f"⭐ {c} · BUY {d}{whale_tag(L_, tk, up)} ≤{cents(bp)} {arrow(q, up)}" + tested(st) + lag_tag(p, up, bp, q.get("tl", 0))
         sub.append(sell_plan(bp, q["tl"], q["t1"]).replace(" → ", "", 1) + spread_note(q))
     elif f and ev_ in ("flip", "against"):
-        fd = "UP" if f["up"] else "DOWN"; line = f"🚨 {c} · flipped {d} — sell your {fd}" + gated_txt({}, p, mid, q["tl"], c)
+        fd = "UP" if f["up"] else "DOWN"; fs = p if f["up"] else 1 - p
+        line = f"🚨 {c} · {fd} call stays {fd} · in trouble ({fd} {fs:.0%}) · hold or sell, no new call" + gated_txt({}, p, mid, q["tl"], c)
     elif f:
         fd = "UP" if f["up"] else "DOWN"; fs = p if f["up"] else 1 - p
         line = f"🔒 {c} · {fd}{whale_tag(L_, tk, f['up'])} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + hold_txt(c, f, mid, q.get("tl"))
@@ -2718,12 +2719,12 @@ def sel_row(c, ev_, sh, p, mid, q, L_=None):
     if ev_ == "new": return f"⭐ {c} · BUY {d}{whale_tag(L_, q.get('tk'), up)} {arrow(q, up)}", "call"
     if not f: return None, "none"
     fd = "UP" if f["up"] else "DOWN"; fs = p if f["up"] else 1 - p
-    if ev_ in ("flip", "against"): return f"🚨 {c} · flipped {d} — sell your {fd}" + gated_txt({}, p, mid, q.get("tl"), c), "warn"
+    if ev_ in ("flip", "against"): return f"🚨 {c} · {fd} call stays {fd} · in trouble ({fd} {fs:.0%}) · hold or sell, no new call" + gated_txt({}, p, mid, q.get("tl"), c), "warn"
     return f"🔒 {c} · {fd}{whale_tag(L_, q.get('tk'), f['up'])} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + hold_txt(c, f, mid, q.get("tl")), "call"
 
 
 LEGEND = ("Key: ⭐ buy" + (" (first check-in a side is ≥80% on the model and Kalshi, never above 90¢)" if EARLY else "")
-          + (f" · ⏳ no ⭐ call before {CALL_MAXLEFT:g} min left: the window's trend is digested first (fewer flips)" if CALL_MAXLEFT < 15 else "") + " · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/↓DOWN = where the market leans) · 👀 in play = no call yet, but it could still become one: watch it · 🙈 skip = no call can come from it this window (decided, too late, wide spread or too quiet to reach 80¢) · ↳ = details for the line above · 💵 max price · 💰 take-profit · "
+          + (f" · ⏳ no ⭐ call before {CALL_MAXLEFT:g} min left: the window's trend is digested first (fewer flips)" if CALL_MAXLEFT < 15 else "") + " · 🔒 holding · 🚨 call in trouble (the call never switches sides; hold or sell) · 🚫 don't buy (↑UP/↓DOWN = where the market leans) · 👀 in play = no call yet, but it could still become one: watch it · 🙈 skip = no call can come from it this window (decided, too late, wide spread or too quiet to reach 80¢) · ↳ = details for the line above · 💵 max price · 💰 take-profit · "
           + "92% to hit / 70% ends DOWN = the bots' own tested chance this call or lean ends right (past calls with the same setup; else this market, price & time left over 2 weeks) — not Kalshi's price · 🧪 = the record behind it · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
           + ("🔐 LOCK = coin far past the strike late in the window: tested ~97% win, small profit per win, a loss costs ~25-30 wins · "
@@ -3015,7 +3016,7 @@ def flush_calls(L_):
 
 def call_watch(L_, now):
     """Oil style live management of each open ⭐ call (every loop, one push per situation per call):
-    ⚠️ AT RISK when its side drops under 50¢ · 🚨 FLIPPED when the other side is ≥80¢ · ✅ HOLD TO THE END when it's ≥95¢."""
+    ⚠️ AT RISK when its side drops under 50¢ · 🚨 IN TROUBLE when the other side is ≥80¢ (the call itself never changes) · ✅ HOLD TO THE END when it's ≥95¢."""
     if not OIL: return
     for tk, sh in list(L_.shown.items()):
         f = sh.get("first"); bk = live_book(tk); c = sh.get("c", "?")
@@ -3027,9 +3028,9 @@ def call_watch(L_, now):
         need = strike_txt(c, q, up, now); sp = spot_head(c, q.get("strike"))
         if 1 - sm >= REV_T and "flip" not in cw:
             cw.append("flip"); sh["lpx"], sh["lpt"] = round(sm, 3), now
-            notify(f"🚨 {c}: FLIPPED, now {'DOWN' if up else 'UP'} {cents(1 - sm)} · SELL your {d} · {ct} call",
-                   f"The {ct} call was BUY {d}{bought}: {need}\nKalshi now has the other side at {cents(1 - sm)} with {tl:.0f} min left — "
-                   f"selling gets ~{cents(sb)}. Kalshi's price is calibrated: a side at {cents(1 - sm)} wins about that often.\n" + (f"Chart: {sp}" if sp else ""), 5, f"{WEB}/{K15[c].lower()}")
+            notify(f"🚨 {c}: {d} call in trouble, {d} at {cents(sm)} · {ct} call (the call stays {d})",
+                   f"The {ct} call is BUY {d}{bought}: {need}\nIt is not changed and no new call is made. {d} is down to {cents(sm)} with {tl:.0f} min left; "
+                   f"selling gets ~{cents(sb)}. Kalshi's price is calibrated: {d} at {cents(sm)} wins about that often.\n" + (f"Chart: {sp}" if sp else ""), 5, f"{WEB}/{K15[c].lower()}")
         elif sm < 0.50 and "risk" not in cw and "flip" not in cw:
             cw.append("risk")
             sh["lpx"], sh["lpt"] = round(sm, 3), now
@@ -3431,7 +3432,7 @@ def update9_c(L_, R, upd, b):
         if leans: head += " · leaning " + ", ".join(leans[:6])
         rows = arrange(rows) + ([""] + [tl_] if (tl_ := today_line(L_)) else []); head += lag_head(rows)
         if newc: notify(f"⭐ BUY {', '.join(newc)} · {m} · {et(b)}" + (f" · {head}" if calls and len(calls) > len(newc) else ""), "\n".join(rows), 5, link)   # lock-screen first: urgent
-        elif nflip: notify(f"🚨 {et(b)} · {m} · {nflip} reversal · {head}", "\n".join(rows), 4)
+        elif nflip: notify(f"🚨 {et(b)} · {m} · {nflip} call in trouble · {head}", "\n".join(rows), 4)
         else: notify(f"🔄 {et(b)} · {m} · {head}", "\n".join(rows), 3 if calls else 2)
     else:
         notify(f"🔄 {et(b)} window · " + (f"{nflip} flipped" if nflip else f"{nch} changed" if nch else "no changes") + f" ({m})", "\n".join(rows), 2)
