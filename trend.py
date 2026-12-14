@@ -167,10 +167,13 @@ def boxes(d, tf="1m", life=6 * 3600, n_sw=10, min_atr=0.3, snaps=None):
     tr = np.maximum(h - l, np.maximum(abs(h - np.r_[c[0], c[:-1]]), abs(l - np.r_[c[0], c[:-1]])))
     atr = pd.Series(tr).ewm(alpha=1 / 14, adjust=False).mean().to_numpy()
     act, out, swl, swh, sweep, sw_t = [], {}, None, None, 0, 0.0
+    LO, HI = [], []                                          # confirmed swing lows/highs (time, price) for trendlines
     snaps = np.asarray(sorted(snaps or []), float); j = 0
     for i in range(len(ts)):
         while j < len(snaps) and snaps[j] < te[i]:           # snapshot before candle i closes
-            out[snaps[j]] = dict(boxes=[tuple(b) for b in act], swl=swl, swh=swh, sweep=sweep if snaps[j] - sw_t <= 900 else 0); j += 1
+            out[snaps[j]] = dict(boxes=[tuple(b) for b in act], swl=swl, swh=swh, sweep=sweep if snaps[j] - sw_t <= 900 else 0,
+                                 lows=LO[-3:], highs=HI[-3:], atr=float(atr[i - 1]) if i else 0.0, last_lo=float(l[i - 1]) if i else None,
+                                 last_hi=float(h[i - 1]) if i else None); j += 1
         hi_, lo_, cl_ = h[i], l[i], c[i]; keep = []
         for b in act:                                        # b = [kind, dir, lo, hi, tf, t_made]
             if te[i] - b[5] > life: continue
@@ -198,12 +201,21 @@ def boxes(d, tf="1m", life=6 * 3600, n_sw=10, min_atr=0.3, snaps=None):
         act = act[-60:]
         if i >= 2 * n_sw:                                    # swing confirmed n_sw candles after it printed
             m = i - n_sw; w = slice(m - n_sw, i + 1)
-            if l[m] == l[w].min(): swl = l[m]
-            if h[m] == h[w].max(): swh = h[m]
+            if l[m] == l[w].min():
+                swl = l[m]
+                if LO and ts[m] - LO[-1][0] < n_sw * g:       # same swing (flat bottom): keep one point
+                    if l[m] <= LO[-1][1]: LO[-1] = (float(ts[m]), float(l[m]))
+                else: LO.append((float(ts[m]), float(l[m]))); del LO[:-6]
+            if h[m] == h[w].max():
+                swh = h[m]
+                if HI and ts[m] - HI[-1][0] < n_sw * g:
+                    if h[m] >= HI[-1][1]: HI[-1] = (float(ts[m]), float(h[m]))
+                else: HI.append((float(ts[m]), float(h[m]))); del HI[:-6]
         if swl is not None and lo_ < swl and cl_ > swl: sweep, sw_t = 1, te[i]       # swept the lows, reclaimed
         if swh is not None and hi_ > swh and cl_ < swh: sweep, sw_t = -1, te[i]      # swept the highs, rejected
     while j < len(snaps):
-        out[snaps[j]] = dict(boxes=[tuple(b) for b in act], swl=swl, swh=swh, sweep=sweep if snaps[j] - sw_t <= 900 else 0); j += 1
+        out[snaps[j]] = dict(boxes=[tuple(b) for b in act], swl=swl, swh=swh, sweep=sweep if snaps[j] - sw_t <= 900 else 0,
+                             lows=LO[-3:], highs=HI[-3:], atr=float(atr[-1]), last_lo=float(l[-1]), last_hi=float(h[-1])); j += 1
     return out
 
 
@@ -224,3 +236,30 @@ def box_read(snap, px, strike, up):
         if lo <= strike <= hi: r["strike_in"] = 1
     r["sweep"] = snap.get("sweep", 0) * s                    # +1 = the last sweep favours the leader
     return r
+
+
+def tline(pts, t):
+    """The trendline through the last two swing points [(time, price), …]: (value at time t, slope per hour) or None."""
+    if not pts or len(pts) < 2: return None
+    (t0, v0), (t1, v1) = pts[-2], pts[-1]
+    if t1 <= t0: return None
+    k = (v1 - v0) / (t1 - t0); return v0 + k * (t - t0), k * 3600
+
+
+def line_read(snap, t, t_end, px, strike, up):
+    """Diagonal trendlines like the ones drawn on TradingView: support = line through the last two swing lows, resistance =
+    through the last two swing highs. For the leading side (support for UP, resistance for DOWN):
+      hold   = where that line will be at the close vs the target ('beyond' = the line stays on the leader's side of the target)
+      touch  = the last closed candle came within ~¼ ATR of the line; broken = price already closed through it
+      slope  = the line is rising / falling."""
+    if not snap or not px or not strike: return {}
+    pts = snap.get("lows") if up else snap.get("highs")
+    a = tline(pts, t); b = tline(pts, t_end)
+    if not a or not b: return dict(line="no line")
+    now_v, slope = a; end_v = b[0]; s = 1 if up else -1; atr = snap.get("atr") or px * 5e-4
+    broken = (px - now_v) * s < 0
+    ext = snap.get("last_lo") if up else snap.get("last_hi")
+    touch = (not broken) and ext is not None and abs(ext - now_v) <= 0.25 * atr
+    return dict(line="broken" if broken else "touching" if touch else "above it" if up else "below it",
+                hold="line beyond the target at the close" if (end_v - strike) * s > 0 else "line crosses the target before the close",
+                slope=("rising" if slope > 0 else "falling") + (" (with the leader)" if slope * s > 0 else " (against the leader)"))

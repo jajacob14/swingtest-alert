@@ -7,7 +7,9 @@ blocks (last opposite candle before the gap's impulse, gone once a candle closes
 resistance lines, confirmed n candles later) and liquidity sweeps (wick through a swing low/high, close back inside).
 Crypto: Coinbase 1-min candles (boxes on 1m and 5m), checks at 12 / 9 / 6 min left. Commodities: Yahoo 5-min futures
 (boxes on 5m and 15m), checks at 10 / 5 min left, the window's target = the futures price at the window's start.
-Only candles CLOSED before each check are used. For the side Kalshi has ahead at each check:
+Also 📐 diagonal trendlines (2026-12-14, user's photo: a falling blue line through the lows): support = line through the
+last two swing lows, resistance = through the last two swing highs; price vs the line now (touching / broken) and where
+the line will be at the close vs the target. Only candles CLOSED before each check are used. For the side Kalshi has ahead at each check:
   A. win rate vs Kalshi's price for that side, by what the boxes say (guarded / box against / opposing box just ahead /
      strike inside a box / recent sweep) — older vs newer days, both must agree
   B. ⭐-style calls (that side ≥80¢) right % and P&L by box read
@@ -50,9 +52,14 @@ for m, g in Q.groupby("mkt"):
     g["K_"] = g.strike.where(g.strike > 0, np.nan).fillna(pd.Series(proxy, index=g.index)) if K.CRYPTO and "strike" in g else proxy
     g["lead_up"] = g["mid"] >= 0.5
     rows = []
-    for t, px, st, up in zip(g.t, g.px, g.K_, g.lead_up):
+    for t, px, st, up, cl in zip(g.t, g.px, g.K_, g.lead_up, g.cl):
         sn = {"boxes": sum((s_.get(t, {}).get("boxes", []) for s_ in S), []), "sweep": next((s_[t]["sweep"] for s_ in S if s_.get(t, {}).get("sweep")), 0)}
-        rows.append(T.box_read(sn, px, st, up) if px == px and st == st else {})
+        r_ = T.box_read(sn, px, st, up) if px == px and st == st else {}
+        if r_:                                             # 📐 diagonal trendlines through the last two swing lows / highs, per timeframe
+            for (tf, _, _), s_ in zip(tfs, S):
+                lr = T.line_read(s_.get(t), t, cl, px, st, up)
+                for k_, v_ in lr.items(): r_[f"{tf}_{k_}"] = v_
+        rows.append(r_)
     R = pd.DataFrame(rows, index=g.index); g = g.join(R)
     P(f"  {m}: {len(d1):,} candles · {g.guard.notna().sum():,}/{len(g):,} checks read · avg boxes guarding {g.guard.mean():.2f}")
     parts.append(g)
@@ -84,15 +91,26 @@ def scan(col, label, sub=None, minn=150):
         if f: FOUND.append((label, k, e0, e1, len(o), len(n), pl(o), pl(n)))
         P(f"  {str(k):58s} n {len(o):6,}/{len(n):6,} · right {o.won.mean():.1%}→{n.won.mean():.1%} · edge {e0 * 100:+5.1f}→{e1 * 100:+5.1f} pts · P&L {pl(o):+.1%}→{pl(n):+.1%} {f}")
 
+TFS = ("1m", "5m") if K.CRYPTO else ("5m", "15m")
+for tf in TFS:
+    if f"{tf}_line" not in Q: continue
+    Q[f"{tf}_lh"] = Q[f"{tf}_line"].fillna("no line") + np.where(Q[f"{tf}_hold"].notna(), " · " + Q[f"{tf}_hold"].fillna(""), "")
 for t in CK:
     x = Q[Q.tlr == t]
+    for tf in TFS:
+        if f"{tf}_line" not in Q: continue
+        scan(f"{tf}_line", f"{t}m · 📐 {tf} trendline for the leader (support for UP, resistance for DOWN): price vs the line", x)
+        scan(f"{tf}_hold", f"{t}m · 📐 {tf} trendline at the close vs the target", x)
+        scan(f"{tf}_slope", f"{t}m · 📐 {tf} trendline slope", x)
+        scan(f"{tf}_lh", f"{t}m · 📐 {tf} line now × at the close", x, minn=100)
     P(f"\n######## {t} min left · {len(x):,} checks")
     for col, lab in (("read", "boxes between price and target"), ("capr", "opposing box just ahead"), ("insider", "price inside a box"),
                      ("stk", "target inside a box"), ("swp", "liquidity sweep of a swing low/high"), ("gapb", "unfilled gap between")):
         scan(col, f"{t}m · {lab}", x)
 P("\n######## B. ⭐-style: the leader at 80-95¢ (any check)")
 S8 = Q[(Q.p_lead >= .80) & (Q.px_lead <= .95)]
-for col, lab in (("read", "boxes between price and target"), ("capr", "opposing box just ahead"), ("swp", "sweep"), ("gapb", "gap between")):
+for col, lab in (("read", "boxes between price and target"), ("capr", "opposing box just ahead"), ("swp", "sweep"), ("gapb", "gap between")) + \
+        tuple((f"{tf}_lh", f"📐 {tf} trendline now × at the close") for tf in TFS if f"{tf}_lh" in Q):
     scan(col, f"80-95¢ · {lab}", S8, minn=100)
 
 c2 = K.read_gz(f"{K.DATA}/calls2_log.csv.gz", list(K.CALL2_COLS))
@@ -104,13 +122,16 @@ if len(c2):
     rows = []
     for _, r in c2.iterrows():   # nearest check at or before the call's minute, same market & window, same side
         x = q2[(q2.mkt == r.c) & (q2.ticker_t1 == r.ticker_t1) & (q2.tlr >= r.tl - 0.5) & (q2.side_up == (r.up == 1))]
-        if len(x): rows.append(dict(t1=r.t1, won=r.won, px=r.px, read=x.sort_values("tlr").iloc[0]["read"], capr=x.sort_values("tlr").iloc[0]["capr"],
-                                    swp=x.sort_values("tlr").iloc[0]["swp"], gapb=x.sort_values("tlr").iloc[0]["gapb"]))
+        if len(x):
+            y = x.sort_values("tlr").iloc[0]
+            rows.append(dict(t1=r.t1, won=r.won, px=r.px, read=y["read"], capr=y["capr"], swp=y["swp"], gapb=y["gapb"],
+                             **{f"{tf}_lh": y.get(f"{tf}_lh") for tf in TFS}))
     J = pd.DataFrame(rows)
     if len(J):
         J["co"] = J.px + K.feev(J.px.values); md = J.t1.median(); J["h"] = np.where(J.t1 < md, "older", "newer")
         P(f"\n######## C. the bot's real calls (setup ≥ gate) · {len(J)} matched to a check · halves split at {datetime.fromtimestamp(md)}")
-        for col in ("read", "capr", "swp", "gapb"):
+        for col in ("read", "capr", "swp", "gapb") + tuple(f"{tf}_lh" for tf in TFS):
+            if col not in J: continue
             for k, g in J.groupby(col):
                 f_ = lambda q: f"{len(q):4d} right {q.won.mean():5.1%} P&L {(q.won - q.co).sum() / q.co.sum():+6.1%}" if len(q) else "   0"
                 P(f"  {k:58s} all {f_(g)} | older {f_(g[g.h == 'older'])} | newer {f_(g[g.h == 'newer'])}")
