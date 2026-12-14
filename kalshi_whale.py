@@ -581,6 +581,12 @@ def train_low(now, kind="low"):
 SETUP_GATE = E("KW_SETUP_GATE", 0.88)    # send a ⭐ call only if its setup backtests ≥ this
 SETUP_DAYS = E("KW_SETUP_DAYS", 14)      # setup history: the last 14 days
 CALL_MINLEFT = E("KW_CALL_MINLEFT", 4.5) # no new calls with under ~5 min left (time to buy and take profit)
+# 2026-12-14 (user: "I don't need immediate calls … I'd prefer the call came a few min later as opposed to flip at the 10-7
+# min mark"): no new ⭐ call while more than CALL_MAXLEFT minutes are left — the window's trend gets digested first.
+# research_timing.py (9 days crypto / 7 days commodity, both halves): first call at ≤7 min left cut flips 5.5% → 3.2% (crypto),
+# 5.0% → 2.7% (crypto9), 3.4% → 1.3% (commodity); right % same on crypto (83-84%), up on commodity (86.6% → 89.7%); calls cost
+# ~1¢ more, so −0.6 to −1.1 pts per $; ~35% fewer crypto calls.
+CALL_MAXLEFT = E("KW_CALL_MAXLEFT", 7.0)
 
 
 def setup_cols(x):
@@ -1104,7 +1110,7 @@ _CT = {"t": 0, "rep": ""}
 def bar_replay(M, T):
     """First minute per window the rule fires at bar T → DataFrame(won, cost, day)."""
     up = M.p >= 0.5; ps = np.where(up, M.p, 1 - M.p); ms = np.where(up, M["mid"], 1 - M["mid"]); px = np.where(up, M.ask, 1 - M.bid)
-    ok = (ps >= T) & (ms >= T) & ((M["mid"] >= 0.5) == up) & (M.tl >= CALL_MINLEFT) & (px <= CALL_MAXP)
+    ok = (ps >= T) & (ms >= T) & ((M["mid"] >= 0.5) == up) & (M.tl >= CALL_MINLEFT) & (M.tl <= CALL_MAXLEFT + 0.05) & (px <= CALL_MAXP)
     x = M.assign(won=(up == (M.up == 1)).astype(float), cost=px + feev(px))[ok].sort_values(["t1", "tl"], ascending=[True, False])
     return x.groupby(["t1", "c"]).head(1)
 
@@ -2562,6 +2568,7 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
     if px is not None and px > CALL_MAXP: return None
     if sh.get("gated") == "guard": sh.pop("gated", None); sh.pop("gated_why", None)
     if SELECT and tl < CALL_MINLEFT: return None                           # too late to buy and take profit
+    if SELECT and tl > CALL_MAXLEFT + 0.05: return None                    # ⏳ too early: let the window settle first
     if sr is not None and max(p, 1 - p) >= CALL_T and max(m, 1 - m) >= CALL_T:
         ll = (_LL.get("calls") or {}).get(sh.get("c")) or {}
         ra = float(np.clip(sr[0] + ll.get("adj", 0.0), 0.5, 0.995)) if ll else sr[0]     # 🧠 corrected by this market's live calls
@@ -2715,7 +2722,8 @@ def sel_row(c, ev_, sh, p, mid, q, L_=None):
     return f"🔒 {c} · {fd}{whale_tag(L_, q.get('tk'), f['up'])} holding {arrow(q, f['up'])}" + (" (shaky)" if fs < 0.5 else "") + hold_txt(c, f, mid, q.get("tl")), "call"
 
 
-LEGEND = ("Key: ⭐ buy" + (" (first check-in a side is ≥80% on the model and Kalshi, never above 90¢)" if EARLY else "") + " · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/↓DOWN = where the market leans) · 👀 in play = no call yet, but it could still become one: watch it · 🙈 skip = no call can come from it this window (decided, too late, wide spread or too quiet to reach 80¢) · ↳ = details for the line above · 💵 max price · 💰 take-profit · "
+LEGEND = ("Key: ⭐ buy" + (" (first check-in a side is ≥80% on the model and Kalshi, never above 90¢)" if EARLY else "")
+          + (f" · ⏳ no ⭐ call before {CALL_MAXLEFT:g} min left: the window's trend is digested first (fewer flips)" if CALL_MAXLEFT < 15 else "") + " · 🔒 holding · 🚨 sell · 🚫 don't buy (↑UP/↓DOWN = where the market leans) · 👀 in play = no call yet, but it could still become one: watch it · 🙈 skip = no call can come from it this window (decided, too late, wide spread or too quiet to reach 80¢) · ↳ = details for the line above · 💵 max price · 💰 take-profit · "
           + "92% to hit / 70% ends DOWN = the bots' own tested chance this call or lean ends right (past calls with the same setup; else this market, price & time left over 2 weeks) — not Kalshi's price · 🧪 = the record behind it · "
           + ("🔮 price each side reaches about half the time before the close (* = 1 in 4) · " if CRYPTO else "")
           + ("🔐 LOCK = coin far past the strike late in the window: tested ~97% win, small profit per win, a loss costs ~25-30 wins · "
