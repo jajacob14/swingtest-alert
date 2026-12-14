@@ -22,19 +22,24 @@ YF = {"WTI": "CL=F", "BRENT": "BZ=F", "NATGAS": "NG=F", "GOLD": "GC=F", "SILVER"
 
 def hourly_coinbase(prod, t0, t1):
     """Coinbase 1h candles [t0, t1] -> DataFrame ts(open), o, h, l, c (ascending)."""
-    rows, a = [], int(t0) // 3600 * 3600
+    return coinbase_candles(prod, t0, t1, 3600)
+
+
+def coinbase_candles(prod, t0, t1, g=3600):
+    """Coinbase candles of g seconds (60/300/900/3600) [t0, t1] -> DataFrame ts(open), o, h, l, c (ascending)."""
+    rows, a = [], int(t0) // g * g
     while a < t1:
-        b = min(a + 299 * 3600, int(t1))
+        b = min(a + 299 * g, int(t1))
         for k in range(4):
             try:
                 r = requests.get(f"https://api.exchange.coinbase.com/products/{prod}/candles", timeout=15,
-                                 params=dict(granularity=3600, start=datetime.fromtimestamp(a, timezone.utc).isoformat(),
+                                 params=dict(granularity=g, start=datetime.fromtimestamp(a, timezone.utc).isoformat(),
                                              end=datetime.fromtimestamp(b, timezone.utc).isoformat()))
                 if r.status_code == 200: rows += r.json(); break
                 if r.status_code in (400, 404): return pd.DataFrame(columns=["ts", "o", "h", "l", "c"])
             except (requests.RequestException, ValueError): pass
             time.sleep(1 + k)
-        a = b + 3600; time.sleep(0.2)
+        a = b + g; time.sleep(0.15)
     d = pd.DataFrame(rows, columns=["ts", "l", "h", "o", "c", "v"]) if rows else pd.DataFrame(columns=["ts", "l", "h", "o", "c", "v"])
     return d[["ts", "o", "h", "l", "c"]].astype(float).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
 
@@ -48,6 +53,23 @@ def hourly_yahoo(sym, days=720):
     ts = (d.index.tz_convert("UTC") - pd.Timestamp(0, tz="UTC")).total_seconds().values   # unit-proof (pandas 3 uses µs)
     out = pd.DataFrame(dict(ts=ts, o=d.open.values, h=d.high.values, l=d.low.values, c=d.close.values))
     return out.dropna().astype(float).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
+
+
+def yahoo_bars(sym, interval="5m", days=59):
+    """Yahoo futures bars (5m: last ~60 days) -> DataFrame ts(open), o, h, l, c."""
+    import yfinance as yf
+    d = yf.Ticker(sym).history(period=f"{days}d", interval=interval, auto_adjust=False, prepost=True)
+    if d is None or not len(d): return pd.DataFrame(columns=["ts", "o", "h", "l", "c"])
+    d = d.rename(columns=str.lower); ts = (d.index.tz_convert("UTC") - pd.Timestamp(0, tz="UTC")).total_seconds().values
+    out = pd.DataFrame(dict(ts=ts, o=d.open.values, h=d.high.values, l=d.low.values, c=d.close.values))
+    return out.dropna().astype(float).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
+
+
+def resample(d, g):
+    """Aggregate candles into g-second candles (aligned to the epoch: 5m/15m line up with Kalshi's windows)."""
+    k = (d.ts.astype("int64") // g * g); x = d.assign(k=k.values).groupby("k")
+    out = pd.DataFrame(dict(o=x.o.first(), h=x.h.max(), l=x.l.min(), c=x.c.last())).rename_axis("ts").reset_index()
+    out["ts"] = out.ts.astype(float); return out
 
 
 def to_4h(h, crypto=True):
@@ -127,3 +149,78 @@ def text(r, tf):
     bits = [f"{tf} {r['trend']}", r["struct"] if r["struct"] != "range" else "", f"RSI {r['rsi']:.0f}" + (" overbought" if r["rsi"] >= 70 else " oversold" if r["rsi"] <= 30 else ""),
             f"MACD {'+' if r['macd'] > 0 else '−'}", r["pat"], r["brk"]]
     return " · ".join(b for b in bits if b)
+
+
+# ---------------- 📦 TradingView/"smart money" boxes: fair-value gaps, order blocks, swing lows/highs, liquidity sweeps ----
+# FVG (fair-value gap): a 3-candle imbalance. Bullish when candle i's low is above candle i-2's high (box = that gap);
+#   bearish when candle i's high is below candle i-2's low. It shrinks as price trades into it and is FILLED once crossed.
+# Order block: the last opposite-colour candle before the impulse that left the gap (bullish OB = last red candle before
+#   a bullish FVG; box = its low..high). Broken once a candle CLOSES through the far side.
+# Swing low/high: a candle whose low/high is the extreme of ±n candles (known only n candles later: no peeking).
+# Sweep: price wicks below the latest swing low (or above the swing high) and CLOSES back above (below) it.
+def boxes(d, tf="1m", life=6 * 3600, n_sw=10, min_atr=0.3, snaps=None):
+    """Walk candles d (ts=open, o,h,l,c; fixed spacing) in order. For each time in `snaps` (sorted epoch seconds), record the
+    boxes still active from candles CLOSED by then: {t: dict(boxes=[(kind, dir, lo, hi, tf, t_made)], swl, swh, sweep)}."""
+    if not len(d): return {}
+    ts, o, h, l, c = (d[k].to_numpy(float) for k in ("ts", "o", "h", "l", "c"))
+    g = float(np.median(np.diff(ts))) if len(ts) > 2 else 60.0; te = ts + g
+    tr = np.maximum(h - l, np.maximum(abs(h - np.r_[c[0], c[:-1]]), abs(l - np.r_[c[0], c[:-1]])))
+    atr = pd.Series(tr).ewm(alpha=1 / 14, adjust=False).mean().to_numpy()
+    act, out, swl, swh, sweep, sw_t = [], {}, None, None, 0, 0.0
+    snaps = np.asarray(sorted(snaps or []), float); j = 0
+    for i in range(len(ts)):
+        while j < len(snaps) and snaps[j] < te[i]:           # snapshot before candle i closes
+            out[snaps[j]] = dict(boxes=[tuple(b) for b in act], swl=swl, swh=swh, sweep=sweep if snaps[j] - sw_t <= 900 else 0); j += 1
+        hi_, lo_, cl_ = h[i], l[i], c[i]; keep = []
+        for b in act:                                        # b = [kind, dir, lo, hi, tf, t_made]
+            if te[i] - b[5] > life: continue
+            if b[0] == "gap":
+                if b[1] > 0:
+                    if lo_ <= b[2]: continue                 # filled through the bottom
+                    b[3] = min(b[3], lo_)
+                else:
+                    if hi_ >= b[3]: continue
+                    b[2] = max(b[2], hi_)
+                if b[3] <= b[2]: continue
+            else:
+                if (b[1] > 0 and cl_ < b[2]) or (b[1] < 0 and cl_ > b[3]): continue   # closed through: broken
+            keep.append(b)
+        act = keep
+        if i >= 2:
+            if l[i] > h[i - 2] and l[i] - h[i - 2] >= min_atr * atr[i]:
+                act.append(["gap", 1, h[i - 2], l[i], tf, te[i]])
+                k = next((k for k in (i - 2, i - 3, i - 4) if k >= 0 and c[k] < o[k]), None)
+                if k is not None and not any(b[0] == "block" and b[2] == l[k] and b[3] == h[k] for b in act): act.append(["block", 1, l[k], h[k], tf, te[i]])
+            if h[i] < l[i - 2] and l[i - 2] - h[i] >= min_atr * atr[i]:
+                act.append(["gap", -1, h[i], l[i - 2], tf, te[i]])
+                k = next((k for k in (i - 2, i - 3, i - 4) if k >= 0 and c[k] > o[k]), None)
+                if k is not None and not any(b[0] == "block" and b[2] == l[k] and b[3] == h[k] for b in act): act.append(["block", -1, l[k], h[k], tf, te[i]])
+        act = act[-60:]
+        if i >= 2 * n_sw:                                    # swing confirmed n_sw candles after it printed
+            m = i - n_sw; w = slice(m - n_sw, i + 1)
+            if l[m] == l[w].min(): swl = l[m]
+            if h[m] == h[w].max(): swh = h[m]
+        if swl is not None and lo_ < swl and cl_ > swl: sweep, sw_t = 1, te[i]       # swept the lows, reclaimed
+        if swh is not None and hi_ > swh and cl_ < swh: sweep, sw_t = -1, te[i]      # swept the highs, rejected
+    while j < len(snaps):
+        out[snaps[j]] = dict(boxes=[tuple(b) for b in act], swl=swl, swh=swh, sweep=sweep if snaps[j] - sw_t <= 900 else 0); j += 1
+    return out
+
+
+def box_read(snap, px, strike, up):
+    """Classify the boxes around a leading side. UP leads when price ≥ strike. Returns a dict of plain labels:
+    guard = a box pointing the leader's way between the strike and the price (support for UP / resistance for DOWN);
+    against = a box pointing the other way between them; cap = an opposing box just ahead (within the price-strike distance);
+    inside = price sits inside a box (its direction); strike_in = the strike sits inside a box; sweep = recent sweep's direction."""
+    if not snap or not px or not strike: return {}
+    lo_, hi_ = min(px, strike), max(px, strike); d = abs(px - strike) or px * 1e-4; s = 1 if up else -1
+    r = dict(guard=0, against=0, cap=0, inside=0, strike_in=0, gap_between=0)
+    for kind, dr, lo, hi, tf, _ in snap["boxes"]:
+        if hi > lo_ and lo < hi_:                            # overlaps the stretch between strike and price
+            r["guard" if dr == s else "against"] += 1
+            if kind == "gap": r["gap_between"] += 1
+        if dr == -s and ((up and px < lo <= px + d) or (not up and px - d <= hi < px)): r["cap"] += 1
+        if lo <= px <= hi: r["inside"] = dr
+        if lo <= strike <= hi: r["strike_in"] = 1
+    r["sweep"] = snap.get("sweep", 0) * s                    # +1 = the last sweep favours the leader
+    return r
