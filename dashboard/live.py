@@ -760,7 +760,11 @@ def run_engine(c, out, now, comm, age):
              r1=r.get("r1"), r5=r.get("r5"), r15=r.get("r15"), r60=r.get("r60"), tr1=trn("1h"), tr4=trn("4h"), flow=flow, age=age)
     bm = BOT["model"].get(c)                                     # the bot's model % (from its pushes) for the tested ⏱ LAG
     if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE: x["model"] = dict(side=bm["side"], p=bm["p"])
-    st = ENG_ST.setdefault(key, {}); o = EN.step(x, EP[GROUP[c]], st)
+    st = ENG_ST.setdefault(key, {})
+    if "call" not in st:                                         # dashboard restarted mid-window: the call it made stays
+        old = next((y for y in ENG_CALLS if y["c"] == c and y["t1"] == key[1]), None)
+        if old: st["call"] = dict(side=old["side"], branch=old["branch"], tl=old["tl"], ask=old["ask"], k=None, fair=None)
+    o = EN.step(x, EP[GROUP[c]], st)
     if o.get("new"):
         k = o["called"]
         with ENG_LOCK:
@@ -782,6 +786,13 @@ def terminal(c, out, now):
     out["record"] = dict(w=sum(x["result"] == "WIN" for x in rows), l=sum(x["result"] == "LOSS" for x in rows))
     grp = [v for k, v in CALLS.items() if GROUP[k] == GROUP[c]]
     out["record_all"] = dict(w=sum(x["result"] == "WIN" for v in grp for x in v), l=sum(x["result"] == "LOSS" for v in grp for x in v))
+    held = next((y for y in reversed(ENG_CALLS) if y["c"] == c and y["t1"] > now), None)
+    if not m and held:
+        out["verdict"] = dict(word=held["side"], side=held["side"], fired=[held["branch"], "HOLD"], ask=held["ask"], lean=None, branch=held["branch"],
+                              called_min=held["minute"], why=f"called {held['side']} at {held['ask'] * 100:.0f}¢ via {held['branch']} · final, never switches (Kalshi data reconnecting)")
+        out["story"] = [dict(k="🧭", t=out["verdict"]["why"], tone="up" if held["side"] == "UP" else "dn")]; out["gates"] = []; out["events"] = []
+        out["eng_calls"] = [y for y in ENG_CALLS if y["c"] == c and y["t1"] > now - 43200][::-1][:30]
+        return
     if not m and not s["closed"]:
         out["verdict"] = dict(word="NEXT", side=None, fired=[], why="next window starting: waiting for Kalshi to list it and set the strike (usually under a minute)", lean=None)
         out["story"] = [dict(k="⏳", t=out["verdict"]["why"])]; out["gates"] = []; out["events"] = []
@@ -811,7 +822,7 @@ def terminal(c, out, now):
     side = o.get("side"); word = side or "STAY OUT"; fired = [o["branch"]] if side and o.get("branch") else []
     k = o.get("called") or {}
     if side: fired.append("HOLD")
-    out["trouble"] = bool(k.get("flipped"))
+    out["trouble"] = False                                        # user: a call never looks like it changes once made
     why = o.get("why") or ""
     if not side and P["branches"] == ("LAG",) and P.get("lag_src") == "model":
         if not topic_on(c): why = "LAG needs the bot's model %: type your ntfy topic above to turn on calls"

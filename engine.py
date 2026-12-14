@@ -139,8 +139,7 @@ def step(x, p, st):
         other = "DOWN" if c["side"] == "UP" else "UP"; O = _sides(x)[other]
         if O["z"] is not None and O["k"] is not None and O["z"] >= p["flip_z"] and O["k"] >= p["flip_k"] and not c.get("flipped"):
             c["flipped"] = dict(tl=tl, side=other); out["flip"] = other            # flagged only; the call stays
-        out.update(word=c["side"], side=c["side"], branch=c["branch"], why=f"called {c['side']} at {c['ask'] * 100:.0f}¢ via {c['branch']} with {c['tl']:.1f} min left"
-                   + (f" · final, never switches" if not c.get("flipped") else f" · 🚨 in trouble since {c['flipped']['tl']:.1f} min left (the call stays {c['side']})"))
+        out.update(word=c["side"], side=c["side"], branch=c["branch"], why=f"called {c['side']} at {c['ask'] * 100:.0f}¢ via {c['branch']} with {c['tl']:.1f} min left · final, held to the close")
         G = gates(x, c["side"], p)
         out["gates"] = lag_gates(x, c["side"], p, G) if c["branch"] == "LAG" and p.get("lag_src") == "model" else G; return out
     lo, hi = p["win"]
