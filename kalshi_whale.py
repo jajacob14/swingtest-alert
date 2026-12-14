@@ -1177,6 +1177,11 @@ G_TL = ((0.0, 7.0, "<7 min"), (7.0, 10.0, "7-10 min"), (10.0, 15.1, "10+ min"))
 G_MIN_RIGHT, G_DAYS = E("KW_GUARD_RIGHT", 0.85), E("KW_GUARD_DAYS", 3)
 G_RESUME_RIGHT, G_BLOCK_PL, G_RESUME_PL, G_HOLD = G_MIN_RIGHT + 0.02, -0.03, -0.01, 3600
 _GUARD = {"blocked": {}, "since": {}, "txt": "", "t": 0}
+# v3 (2026-12-14): two more groups, by the CLOSED 4h / 1h chart trend at the moment of the call (with / against / mixed).
+# research_trend4h.py: the bot's real calls WITH the trend were right 80% (crypto, 4h) and 92.5% (commodity) vs 87% / 97.8%
+# AGAINST it, in both the older and newer half of the log; 1h WITH 79% / 91% vs AGAINST 92% / 98.5%. Same pause/resume rule.
+G_CHART = E("KW_GUARD_CHART", 1) == 1
+_CHART = {"t": 0, "m": {}, "err": ""}   # 📈 closed-candle chart reads, filled by chart_refresh() (see below)
 
 
 def gbands(px, tl):
@@ -1185,9 +1190,10 @@ def gbands(px, tl):
     return (f"{a} · {b}", f"{a} (any time)", f"{b} left (any price)")
 
 
-def guard_block(px, tl):
+def guard_block(px, tl, c=None, up=None):
     """'' if the call may go out, else the reason shown on the sheet."""
-    k = next((k for k in gbands(px, tl) if k in _GUARD["blocked"]), None)
+    ks = list(gbands(px, tl)) + (chart_keys(c, up, time.time()) if c and up is not None else [])
+    k = next((k for k in ks if k in _GUARD["blocked"]), None)
     return f", 🛡 guard: {k} calls paused ({_GUARD['blocked'][k]})" if k else ""
 
 
@@ -1197,23 +1203,28 @@ def call_guard(now):
     if len(lv):
         for k in ("t1", "won", "px", "tl", "said"): lv[k] = pd.to_numeric(lv[k], errors="coerce")
         lv = lv[(lv.t1 > since) & (lv.said.fillna(1.0) >= SETUP_GATE)].dropna(subset=["won", "px", "tl"])   # calls the current rule makes
-        if len(lv): src["live"] = pd.DataFrame(dict(px=lv.px, tl=lv.tl, won=lv.won, cost=lv.px + feev(lv.px)))
+        if len(lv):
+            src["live"] = pd.DataFrame(dict(px=lv.px, tl=lv.tl, won=lv.won, cost=lv.px + feev(lv.px)))
+            ck = [chart_keys(c_, int(u_) == 1, t1_ - tl_ * 60) for c_, u_, t1_, tl_ in zip(lv.c, pd.to_numeric(lv.up, errors="coerce").fillna(-1), lv.t1, lv.tl)]
+            src["live"]["k3"] = [x[0] if len(x) > 0 else None for x in ck]; src["live"]["k4"] = [x[1] if len(x) > 1 else None for x in ck]
     M = read_gz(f"{DATA}/minute_log.csv.gz", list(MIN_COLS))
     if len(M):
         for k in MIN_COLS[2:]: M[k] = pd.to_numeric(M[k], errors="coerce")
         M["t1"] = pd.to_numeric(M.t1, errors="coerce"); M = M.dropna(); M = M[M.t1 > since]
         x = bar_replay(M, CALL_T) if len(M) else M
-        if len(x): src["replay"] = pd.DataFrame(dict(px=np.where(x.p >= 0.5, x.ask, 1 - x.bid), tl=x.tl.to_numpy(), won=x.won.to_numpy(), cost=x.cost.to_numpy()))
+        if len(x): src["replay"] = pd.DataFrame(dict(px=np.where(x.p >= 0.5, x.ask, 1 - x.bid), tl=x.tl.to_numpy(), won=x.won.to_numpy(), cost=x.cost.to_numpy(), k3=None, k4=None))
     for nm, d in src.items(): src[nm] = d.assign(k0=[gbands(a, b)[0] for a, b in zip(d.px, d.tl)], k1=[gbands(a, b)[1] for a, b in zip(d.px, d.tl)],
                                                 k2=[gbands(a, b)[2] for a, b in zip(d.px, d.tl)])
     stats, blocked = {}, {}
     def grade(lev, keep=None):
         for nm, d in src.items():
             d = d if keep is None else d[~d.k1.isin(keep)]
+            if f"k{lev}" not in d: continue
             for key, g in d.groupby(f"k{lev}"):
                 stats.setdefault(key, {})[nm] = (len(g), float(g.won.mean()), float((g.won - g.cost).sum() / g.cost.sum()))
         for key, s_ in stats.items():
             if key in blocked or (lev == 1) != key.endswith("(any time)") or (lev == 2) != key.endswith("(any price)") or (lev == 0) != ("·" in key): continue
+            if (lev == 3) != key.startswith("4h trend") or (lev == 4) != key.startswith("1h trend"): continue
             nm = "live" if s_.get("live", (0,))[0] >= 15 else "replay" if s_.get("replay", (0,))[0] >= 20 else None
             if not nm: continue                                # too few calls to judge: leave it as it was
             n, w, pl = s_[nm]; was = key in old
@@ -1222,6 +1233,7 @@ def call_guard(now):
     grade(1)                                                   # price bands first
     bp = {k for k in blocked if k.endswith("(any time)")}
     grade(2, bp); grade(0, bp)                                 # timing bands judged on the calls still allowed
+    if G_CHART: grade(3, bp); grade(4, bp)                     # 📈 with / against the closed 4h and 1h chart trend
     for k in set(old) - set(blocked):                          # a band with too few calls to judge stays as it was
         if not any(src_n >= (15 if nm_ == "live" else 20) for nm_, (src_n, *_r) in stats.get(k, {}).items()): blocked[k] = old[k]
     for k in blocked: _GUARD["since"].setdefault(k, now)
@@ -1519,6 +1531,9 @@ def arrange(rows):
     out = top + calls
     if no: out += ([""] if calls else []) + (["👀 In play · no call yet, could still turn into one:"] if any(x.startswith("👀") for x in no) else []) + no
     if skip: out += ([""] if calls or no else []) + ["🙈 Skip · " + " · ".join(f"{k}: {', '.join(v)}" for k, v in skip.items())]
+    try:
+        if (cl_ := chart_lines()): out += [""] + cl_
+    except Exception as e: print("chart_lines:", e, flush=True)
     if skip:                                          # each skipped market's lean, prediction and 🔮 range (ntfy caps a push at 4 KB)
         for r_ in sk_rows:
             if len("\n".join(out + r_).encode()) > 2800: r_ = r_[:1]
@@ -1526,6 +1541,89 @@ def arrange(rows):
             out += r_
     if sc: out += ["", "━━ 💸 Scalps · quick in-and-out, small size ━━"] + sc
     return out
+
+
+# 📈 chart trend from CLOSED 1h/4h candles (2026-12-14, user: "ensure the four hour time frames … are integrated … bearish
+# and bullish trends … candles closing and the textbook trends"). TradingView-style reads (EMA20/50 trend, higher highs/
+# lows, RSI, MACD, engulfing/hammer/shooting star/doji, 20-candle breakouts) built from the bot's own feeds in trend.py:
+# Coinbase hourlies for crypto, Yahoo futures hourlies for commodities. research_trend4h.py (101 days): no chart read beats
+# Kalshi's price on its own (57+58 cells, 2 contrarian crypto passes ≈ chance), but the bot's own calls WITH the 1h/4h trend
+# were right far less often than calls AGAINST it, so the 🛡 call guard grades those groups (G_CHART). The rest is display.
+
+def chart_refresh():
+    """Background loop: refresh every market's closed-candle reads (crypto every 5 min, commodities every 10)."""
+    import trend as T
+    while True:
+        out = {}
+        for c in COMMS:
+            try:
+                if CRYPTO:
+                    if not SPOT.get(c): continue
+                    h = T.hourly_coinbase(SPOT[c], time.time() - 600 * 3600, time.time())
+                elif c in T.YF: h = T.hourly_yahoo(T.YF[c], days=60)
+                else: continue
+                if len(h) < 220: continue
+                now = time.time(); r = {}
+                for tf, cd in (("4h", T.to_4h(h, CRYPTO)), ("1h", T.to_1h(h))):
+                    cd = T.indicators(cd); i = int(np.searchsorted(cd.te.values, now, side="right") - 1)
+                    if i < 50: continue
+                    r.setdefault("cd", {})[tf] = (cd.te.values[50:i + 1].astype(float), cd.trend.values[50:i + 1])
+                    x = cd.iloc[i]; r[tf] = dict(trend=x.trend, struct=x.struct, rsi=float(x.rsi), macd=float(x.macd), pat=x.pat,
+                                                 brk=x.brk, col=x.col, te=int(x.te), lean=int(T.lean(x)), txt=T.text(x, tf))
+                    if tf == "4h" and i + 1 < len(cd): r["sofar"] = "green" if h.c.iloc[-1] >= cd.o.iloc[i + 1] else "red"
+                if r: out[c] = r
+            except Exception as e: _CHART["err"] = f"{c}: {e}"
+            time.sleep(0.3)
+        if out: _CHART["m"], _CHART["t"] = out, time.time()
+        time.sleep(300 if CRYPTO else 600)
+
+
+def chart_keys(c, up, t):
+    """['4h trend with the call', '1h trend against the call'] for a call on c (side up) made at time t — from the closed
+    candles at that moment; [] if the chart isn't loaded."""
+    r = (_CHART["m"].get(c) or {}).get("cd") if G_CHART and time.time() - _CHART["t"] < 3600 else None
+    if not r or "4h" not in r or "1h" not in r: return []
+    out = []
+    for tf in ("4h", "1h"):
+        te, tr = r[tf]; i = int(np.searchsorted(te, t, side="right") - 1)
+        if i < 0: return []
+        v = {"bullish": 1, "bearish": -1}.get(tr[i], 0)
+        out.append(f"{tf} trend " + ("mixed" if not v else "with the call" if v == (1 if up else -1) else "against the call"))
+    return out
+
+
+def chart_word(r):
+    return {"bullish": "▲ bullish", "bearish": "▼ bearish"}.get(r["trend"], "↔ mixed")
+
+
+def chart_lines():
+    """'📈 4h trend: DOGE ▲ bullish · …' + '🕯 1h: …' + what the 4h candle that just closed printed (textbook patterns)."""
+    M = _CHART["m"]
+    if not M or time.time() - _CHART["t"] > 3600: return []
+    cs = [c for c in SHOW if c in M]; out = []
+    for tf, nm in (("4h", "📈 4h trend"), ("1h", "🕐 1h trend")):
+        xs = [f"{c} {chart_word(M[c][tf])}" + (f" RSI {M[c][tf]['rsi']:.0f}" if M[c][tf]["rsi"] >= 70 or M[c][tf]["rsi"] <= 30 else "") for c in cs if tf in M[c]]
+        if xs: out.append(f"{nm} (closed candles): " + " · ".join(xs))
+    now = time.time(); just, te_ = [], now
+    for c in cs:
+        r = M[c].get("4h")
+        if r and now - r["te"] < 900:
+            te_ = r["te"]; just.append(f"{c} {r['col']}" + "".join(f" · {v}" for v in (r["pat"], r["brk"], r["struct"] if r["struct"] != "range" else "") if v))
+    if just: out.append(f"🕯 4h candle just closed ({et(te_)}): " + " | ".join(just))
+    return out
+
+
+def chart_sub(c, up):
+    """Under a ⭐/🔒/🔐 line: does the 4h/1h chart agree with this side?"""
+    r = _CHART["m"].get(c) if time.time() - _CHART["t"] < 3600 else None
+    if not r or "4h" not in r: return ""
+    def rel(x):
+        t = {"bullish": 1, "bearish": -1}.get(x["trend"], 0)
+        return "with" if t == (1 if up else -1) else "against" if t else "mixed"
+    s = f"📈 4h {chart_word(r['4h'])} ({rel(r['4h'])} this side)"
+    if "1h" in r: s += f" · 1h {chart_word(r['1h'])} ({rel(r['1h'])})"
+    if r["4h"]["pat"]: s += f" · last 4h candle: {r['4h']['pat']}"
+    return s
 
 
 SK_TAG = "§SK§"   # end of a 🚫 line: "§SK§" = in play, "§SK§reason|detail" = skip (arrange() groups them)
@@ -1956,6 +2054,10 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
                        ("call" if ev_ == "new" else "flipped" if ev_ in ("flip", "against") else "holding") if f else "lock", sh)
         except Exception as e: print("pred_note:", c, e, flush=True)
     if lk and not line.startswith("🔐"): sub.insert(0, f"{lk_txt} · {lk_sub}")
+    if f or lk or ev_ == "new":
+        try:
+            if (ct_ := chart_sub(c, f["up"] if f else lk["up"] if lk else up)): sub.append(ct_)
+        except Exception as e: print("chart_sub:", e, flush=True)
     yb, ya = live_book(tk) or (q["bid"], q["ask"])
     if (pn := pattern_note(L_, c, q, tk)): sub.append(pn)
     if (pb := path5_txt(c, tk, q, f["up"] if f else up)): sub.append(pb)
@@ -2314,7 +2416,7 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
             sh["gated"], sh["gated_why"] = sh["setup"], ", under the bar" + (" (🧠 raised: live calls fell short)" if ll.get("bump", 0) > 0 else ""); return None
     if (max(p, 1 - p) >= CALL_T and max(m, 1 - m) >= CALL_T and (m >= 0.5) == bool(up)
             and (not CALL_STABLE or (max(pm, 1 - pm) >= CALL_T and (pm >= 0.5) == bool(up)))):
-        if px is not None and (gw := guard_block(px, tl)):                 # 🛡 would be a call, but its band has been calling badly
+        if px is not None and (gw := guard_block(px, tl, sh.get("c"), bool(up))):                 # 🛡 would be a call, but its band has been calling badly
             sh["gated"], sh["gated_why"] = "guard", gw
             sh.setdefault("gshadow", dict(up=bool(up), ps=round(max(p, 1 - p), 3), ms=round(max(m, 1 - m), 3), px=round(px, 3), tl=round(tl),
                                           said=(sh.get("setup") or [None] * 5)[4], bar=CALL_T))   # graded at the close so the band can earn its way back
@@ -3467,6 +3569,7 @@ def live():
     is_open = dict(st.get("is_open", {})); shut_t = {}; switches(force=True); ticks_t = time.time()
     threading.Thread(target=book_loop, daemon=True).start()            # live order book for the open windows
     if CRYPTO: threading.Thread(target=spot_stream, daemon=True).start()   # live coin prices
+    threading.Thread(target=chart_refresh, daemon=True).start()           # 📈 1h/4h closed-candle trend reads
     while time.time() - t0 < maxmin * 60:
         if _NTFY["bail"]: print("ntfy keeps rejecting this runner (429): ending the run so the chain restarts on a fresh runner", flush=True); break
         loop0 = time.time()

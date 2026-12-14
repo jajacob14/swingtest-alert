@@ -34,3 +34,28 @@ for days in (1, 7):
     for lo, hi in ((0, .6), (.6, .7), (.7, .8), (.8, .86), (.86, .9), (.9, .95), (.95, 1.01)): R(f"Kalshi {lo * 100:.0f}-{hi * 100:.0f}¢", y[(y.ms >= lo) & (y.ms < hi)])
     P(f"── last {days}d · model vs Kalshi disagree (model ≥10 pts more sure than the price)")
     R("model ≥ Kalshi + 10 pts", y[y.ps >= y.ms + 0.10]); R("otherwise", y[y.ps < y.ms + 0.10])
+
+# 📈 2026-12-14: every graded lean split by the CLOSED 4h/1h chart trend at that moment (trend.py), so the chart reads the
+# sheets now show get tabulated the same way as everything else.
+try:
+    import trend as T
+    x = d[d.t > now - 7 * 86400].copy(); parts = []
+    for c, g in x.groupby("c"):
+        a, b = g.t.min() - 600 * 3600, g.t.max() + 3600
+        h = T.hourly_coinbase(K.SPOT[c], a, b) if K.CRYPTO and K.SPOT.get(c) else T.hourly_yahoo(T.YF[c], days=60) if c in T.YF else None
+        if h is None or len(h) < 220: continue
+        g = g.sort_values("t")
+        for tf, cd in (("4h", T.to_4h(h, K.CRYPTO)), ("1h", T.to_1h(h))):
+            cd = T.indicators(cd); i = np.searchsorted(cd.te.values, g.t.values, side="right") - 1
+            g[f"{tf}_tr"] = np.where(i >= 50, cd.trend.values[np.clip(i, 0, len(cd) - 1)], None)
+        parts.append(g)
+    if parts:
+        x = pd.concat(parts, ignore_index=True)
+        for tf in ("4h", "1h"):
+            tr = x[f"{tf}_tr"].map({"bullish": 1, "bearish": -1}).fillna(0); sd = np.where(x.up == 1, 1, -1)
+            x[f"{tf}_rel"] = np.where(tr == 0, "mixed", np.where(tr == sd, "WITH", "AGAINST"))
+        P("\n── last 7d · by the closed-candle chart trend at that moment (WITH = trend points the predicted side's way)")
+        for st_nm, y in (("calls/holds/locks", x[x.st0.isin(["call", "holding", "lock", "flipped"])]), ("in play + skipped", x[x.st0.isin(["in play", "skip"])])):
+            for tf in ("4h", "1h"):
+                for rel in ("WITH", "AGAINST", "mixed"): R(f"{st_nm} · {tf} {rel}", y[y[f"{tf}_rel"] == rel])
+except Exception as e: P(f"\n(chart-trend split skipped: {e})")
