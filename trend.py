@@ -45,7 +45,8 @@ def hourly_yahoo(sym, days=720):
     d = yf.Ticker(sym).history(period=f"{min(days, 729)}d", interval="1h", auto_adjust=False, prepost=True)
     if d is None or not len(d): return pd.DataFrame(columns=["ts", "o", "h", "l", "c"])
     d = d.rename(columns=str.lower)
-    out = pd.DataFrame(dict(ts=d.index.tz_convert("UTC").astype("int64") // 10**9, o=d.open, h=d.high, l=d.low, c=d.close))
+    ts = (d.index.tz_convert("UTC") - pd.Timestamp(0, tz="UTC")).total_seconds().values   # unit-proof (pandas 3 uses µs)
+    out = pd.DataFrame(dict(ts=ts, o=d.open.values, h=d.high.values, l=d.low.values, c=d.close.values))
     return out.dropna().astype(float).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
 
 
