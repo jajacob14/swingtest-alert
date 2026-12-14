@@ -38,6 +38,10 @@ for c in live.COINS:
     print("   chart", {k: v.get("trend") for k, v in (s.get("chart") or {}).items()}, "| levels", {k: v for k, v in (s.get("levels") or {}).items() if k != "boxes"},
           "boxes", len((s.get("levels") or {}).get("boxes") or []))
     print("   bot", s.get("bot"), "| consistency", s.get("consistency"))
+    print("   verdict", s.get("verdict"), "| minute", s.get("minute") and round(s["minute"], 2), "tape", len(s.get("tape") or []), "hi/lo", s.get("sess_hi"), s.get("sess_lo"), "atr14", s.get("atr14"), "ret", s.get("ret"))
+    print("   gates", [(g["name"], g["st"], g["txt"][:70]) for g in s.get("gates") or []])
+    print("   events", [e["text"][:60] for e in s.get("events") or []], "| record", s.get("record"), s.get("record_all"))
+    print("   calls", [(x.get("tk"), x["side"], x["branch"], x.get("ask"), x.get("peak"), x["minute"], x.get("result")) for x in (s.get("calls") or [])[:8]])
     if c == "BTC":
         os.makedirs("/tmp/dash", exist_ok=True); json.dump(dict(state=s, candles=cd), open("/tmp/dash/btc.json", "w"))
         print("STATEJSON " + json.dumps(dict(state=s, candles=cd[-90:]), default=float))

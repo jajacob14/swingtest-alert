@@ -43,7 +43,9 @@ PROJ = {"kcrypto": _proj("kcrypto"), "kcrypto9": _proj("kcrypto9")}
 S = {c: dict(px=None, px_t=0, ticks=deque(maxlen=1200), book=None, walls={}, pulls=deque(maxlen=60), trades=deque(maxlen=20000), seen=set(),
              kr=deque(maxlen=3000), kr_last=None, mk=None, kbook=None, kh=deque(maxlen=600), lag0=None, ktr=deque(maxlen=600), candles=None, chart=None, boxes=None, err="")
      for c in COINS}
-BOT = dict(feed=deque(maxlen=80), last={}, model={}, ok=False, err="", topic=None, gen=0)
+BOT = dict(feed=deque(maxlen=80), last={}, model={}, ok=False, err="", topic=None, gen=0, seen=set(), last_id=None)
+CALLS = {c: [] for c in ("BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR")}   # the bot's calls (from ntfy) + results
+EVENTS = {}                                                               # (coin, ticker) -> this round's log
 FOCUS = {}                                                                # coin -> last time a page showed it (fast refresh)
 H = requests.Session(); H.headers["User-Agent"] = "kalshi-live-dashboard/1.1"
 TOPIC_FILE = os.path.join(HERE, "ntfy_topic.txt")
@@ -89,7 +91,9 @@ def cb_stream():
                 m = json.loads(ws.recv())
                 if m.get("type") == "ticker" and m.get("product_id") in rev:
                     c = rev[m["product_id"]]; now = time.time(); px = float(m["price"]); s = S[c]
-                    s["px"], s["px_t"] = px, now; s["ticks"].append((now, px))
+                    s["px"], s["px_t"] = px, now
+                    if s["ticks"] and now - s["ticks"][-1][0] < 1: s["ticks"][-1] = (s["ticks"][-1][0], px)
+                    else: s["ticks"].append((now, px))
         except Exception: time.sleep(3)
 
 
@@ -233,17 +237,18 @@ def note_bot(c, t, kind, side, line):
 def ntfy_stream(topic, gen):
     while BOT["gen"] == gen:
         try:
-            with H.get(f"https://ntfy.sh/{topic}/json", params={"since": "30m"}, stream=True, timeout=90) as r:
+            with H.get(f"https://ntfy.sh/{topic}/json", params={"since": BOT["last_id"] or "12h"}, stream=True, timeout=90) as r:
                 BOT["ok"] = r.status_code == 200; BOT["err"] = "" if BOT["ok"] else f"ntfy {r.status_code}"
                 for raw in r.iter_lines():
                     if BOT["gen"] != gen: return
                     if not raw: continue
                     m = json.loads(raw)
-                    if m.get("event") != "message": continue
+                    if m.get("event") != "message" or m.get("id") in BOT["seen"]: continue
+                    BOT["seen"].add(m.get("id")); BOT["last_id"] = m.get("id")
                     t = float(m.get("time", time.time())); title = (m.get("title") or "").replace("🌐 ALL · ", "")
                     BOT["feed"].appendleft(dict(t=t, title=title[:160]))
                     g = TITLE.search(title)
-                    if g: note_bot(g.group(1), t, "CALL", g.group(2), "⭐ " + title)
+                    if g: note_bot(g.group(1), t, "CALL", g.group(2), "⭐ " + title); log_call(g.group(1), t, "model", g.group(2), title)
                     for ln in (m.get("message") or "").splitlines():
                         g = LINE.match(ln.strip())
                         if not g: continue
@@ -253,15 +258,77 @@ def ntfy_stream(topic, gen):
                         if em == "🚨": side = "UP" if "flipped UP" in rest else "DOWN" if "flipped DOWN" in rest else side
                         elif side is None and up and dn: side = "UP" if rest.find("UP") < rest.find("DOWN") else "DOWN"
                         note_bot(c, t, KIND[em], side, em + " " + c + rest)
+                        if side and em in "⭐🔐🚨": log_call(c, t, {"⭐": "model", "🔐": "lock", "🚨": "flip"}[em] + ("+lag" if em == "⭐" and "⏱" in rest else ""), side, rest)
+                        elif side and "⏱ LAG" in rest: log_call(c, t, "lag", side, rest)
                         mm = re.search(r"model (\d+)%", rest)
                         if mm and side: BOT["model"][c] = dict(t=t, side=side, p=int(mm.group(1)) / 100)
         except Exception as e: BOT["ok"] = False; BOT["err"] = str(e)[:120]; time.sleep(5)
+
+
+def log_call(c, t, branch, side, text):
+    """One row per window per branch: the bot's ⭐ call, 🔐 lock, 🚨 flip or ⏱ lag (first time each shows up)."""
+    if c not in CALLS: return
+    t1 = (int(t) // 900 + 1) * 900
+    if any(x["t1"] == t1 and x["branch"].split("+")[0] == branch.split("+")[0] for x in CALLS[c]): return
+    if branch == "lag" and any(x["t1"] == t1 and x["branch"].startswith("model") for x in CALLS[c]): return
+    a = re.search(r"vs ask (\d+)¢", text) or re.search(r"≤(\d+)¢", text)
+    CALLS[c].append(dict(t=t, t1=t1, side=side, branch=branch, ask=int(a.group(1)) / 100 if a else None, minute=int((t - (t1 - 900)) // 60) + 1,
+                         result=None, peak=None, tk=None))
+    CALLS[c].sort(key=lambda x: x["t"]); del CALLS[c][:-60]
+    ev(c, None, t, f"{'⭐ bot called' if branch.startswith('model') else '🔐 lock' if branch == 'lock' else '🚨 flipped to' if branch == 'flip' else '⏱ lag'} "
+       f"{side}" + (f" at {int(a.group(1))}¢" if a else ""), t1=t1)
+
+
+def ev(c, tk, t, text, t1=None):
+    """Add a line to this round's log (shown under the gate array)."""
+    t1 = t1 or (S[c]["mk"] or {}).get("t1")
+    if not t1: return
+    L = EVENTS.setdefault((c, int(t1)), [])
+    if L and L[-1]["text"] == text: return
+    L.append(dict(t=t, minute=max(1, int((t - (t1 - 900)) // 60) + 1), text=text)); del L[:-40]
+    for k in [k for k in EVENTS if k[1] < time.time() - 3 * 3600]: EVENTS.pop(k, None)
+
+
+def settle_loop():
+    """Every minute: Kalshi results (and each call's peak price after it) for the call log."""
+    while True:
+        for c, rows in CALLS.items():
+            todo = [x for x in rows if x["result"] is None and x["t1"] < time.time() - 20]
+            if not todo: continue
+            try:
+                ms = get(f"{KALSHI}/markets", series_ticker=COINS[c]["k"], status="settled", limit=100).get("markets") or []
+                byt = {int(ts_of(m_["close_time"])): m_ for m_ in ms}
+                for x in todo:
+                    m_ = byt.get(x["t1"])
+                    if not m_ or not m_.get("result"): continue
+                    x["tk"] = m_["ticker"]; x["result"] = "WIN" if (m_["result"] == "yes") == (x["side"] == "UP") else "LOSS"
+                    try: x["peak"] = peak_after(c, x)
+                    except Exception: pass
+            except Exception as e: S[c]["err"] = f"results: {str(e)[:80]}"
+        time.sleep(60)
+
+
+def peak_after(c, x):
+    """Best price you could have sold the called side at after the call (Kalshi 1-min candles)."""
+    j = get(f"{KALSHI}/series/{COINS[c]['k']}/markets/{x['tk']}/candlesticks", start_ts=int(x["t"]) - 60, end_ts=int(x["t1"]), period_interval=1)
+    def v(d, k):
+        if not isinstance(d, dict): return None
+        if d.get(k + "_dollars") is not None: return float(d[k + "_dollars"])
+        return float(d[k]) / 100 if d.get(k) is not None else None
+    best = None
+    for cd in j.get("candlesticks") or []:
+        if cd.get("end_period_ts", 0) < x["t"]: continue
+        p = v(cd.get("yes_bid"), "high") if x["side"] == "UP" else (1 - v(cd.get("yes_ask"), "low") if v(cd.get("yes_ask"), "low") is not None else None)
+        if p is not None and 0 < p <= 1: best = p if best is None else max(best, p)
+    return best
 
 
 def set_topic(topic):
     topic = (topic or "").strip()
     if topic and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic): raise ValueError("topic can only have letters, numbers, - and _")
     BOT["gen"] += 1; BOT["topic"] = topic or None; BOT["ok"] = False; BOT["feed"].clear(); BOT["last"].clear(); BOT["model"].clear()
+    BOT["seen"].clear(); BOT["last_id"] = None
+    for v in CALLS.values(): v.clear()
     try:
         if topic: open(TOPIC_FILE, "w").write(topic)
         elif os.path.exists(TOPIC_FILE): os.remove(TOPIC_FILE)
@@ -311,6 +378,18 @@ def summary(c, now=None):
     bc = BOT["last"].get(c)
     if bc and m and bc["t"] >= m["t0"] - 5: out["bot"] = bc
     lag(c, out, now)
+    if m:                                                                   # round log: what changed this round
+        st = s.setdefault("evs", {})
+        if st.get("tk") != m["tk"]: st.clear(); st["tk"] = m["tk"]
+        if "z" in out:
+            sd = 1 if out["z"] >= 0.25 else -1 if out["z"] <= -0.25 else 0
+            if sd and st.get("sd") and sd != st["sd"]: ev(c, m["tk"], now, f"price crossed to the {'UP' if sd > 0 else 'DOWN'} side ({out['z']:+.2f}σ)")
+            if sd: st["sd"] = sd
+        lk = out.get("lock") or {}
+        if lk.get("met") and not st.get("lock"): ev(c, m["tk"], now, f"🔐 lock rule met: {lk['side']} at {lk['ask'] * 100:.0f}¢ ({lk['z']:.1f}σ)"); st["lock"] = 1
+        lg = out.get("lag") or {}
+        if lg.get("on") and not st.get("lag"): ev(c, m["tk"], now, f"⏱ lag: {lg['side']} {lg['disc'] * 100:.0f}¢ under the bot's model ({lg['model']:.0%} vs ask {lg['ask'] * 100:.0f}¢)")
+        st["lag"] = bool(lg.get("on"))
     return out
 
 
@@ -356,6 +435,7 @@ def state(c):
         pj = PROJ["kcrypto" if c in FIVE else "kcrypto9"] or PROJ["kcrypto"]
         f = T.proj_feats(d, now, m["t1"] - 900) if d is not None and m and px else None
         if f:
+            out["ret"] = {k: f.get(k) for k in ("r1", "r5", "r15", "r60")}
             ch = s["chart"] or {}; bx = s["boxes"] or {}
             f["tr4"] = {"bullish": 1.0, "bearish": -1.0}.get((ch.get("4h") or {}).get("trend"), 0.0)
             f["tr1"] = {"bullish": 1.0, "bearish": -1.0}.get((ch.get("1h") or {}).get("trend"), 0.0)
@@ -406,7 +486,84 @@ def state(c):
         if fl_side is not None and fl_side < 0.35 and out["flow1"]["n"] > 20: warn.append(f"last minute {100 - fl_side * 100:.0f}% of Coinbase volume went against {sd}")
         if out.get("proj") and (out["proj"]["p_up"] if sd == "UP" else 1 - out["proj"]["p_up"]) < 0.5: warn.append(f"🎯 projection now leans {other}")
         out["consistency"] = dict(side=sd, p_side=p_side, k_side=k_side, flow_side=fl_side, warn=warn)
+    terminal(c, out, now)
     return out
+
+
+def terminal(c, out, now):
+    """Everything the terminal-style page needs beyond the basics: verdict, minute bar, tape, gates, round log, call log."""
+    s = S[c]; m = s["mk"]
+    if not m: return
+    out["minute"] = (now - m["t0"]) / 60
+    tp = [(t, p) for t, p in s["ticks"] if t >= m["t0"]]
+    if tp:
+        step = max(1, len(tp) // 300); pts = tp[::step]
+        if pts[-1] != tp[-1]: pts.append(tp[-1])
+        out["tape"] = [[round(t, 1), p] for t, p in pts]
+        ps = [p for _, p in tp]; out["sess_hi"], out["sess_lo"] = max(ps), min(ps)
+    d = s["candles"]
+    if d is not None and len(d) > 300:
+        q = T.resample(d, 900); h, l, cl = q.h.to_numpy(float), q.l.to_numpy(float), q.c.to_numpy(float)
+        tr = np.maximum(h[1:] - l[1:], np.maximum(abs(h[1:] - cl[:-1]), abs(l[1:] - cl[:-1])))
+        if len(tr) >= 14: out["atr14"] = float(np.mean(tr[-14:]))
+    # verdict: the bot's call for this round, else a live 🔐 lock or ⏱ lag, else STAY OUT with the reason
+    bc, lk, lg = out.get("bot") or {}, out.get("lock") or {}, out.get("lag") or {}
+    fired, word, side, why = [], "STAY OUT", None, ""
+    if bc.get("kind") in ("CALL", "HOLDING", "LOCK", "FLIPPED") and bc.get("side"):
+        side = word = bc["side"]
+        fired.append({"CALL": "MODEL", "HOLDING": "MODEL", "LOCK": "LOCK", "FLIPPED": "FLIP"}[bc["kind"]]); why = bc["line"]
+    elif lk.get("met"):
+        side = word = lk["side"]; fired.append("LOCK"); why = f"lock rule met on live data: {lk['z']:.1f}σ past the target, ask {lk['ask'] * 100:.0f}¢"
+    elif lg.get("on"):
+        side = word = lg["side"]; fired.append("LAG"); why = f"Kalshi asks {lg['ask'] * 100:.0f}¢ for {lg['side']}; the bot's model says {lg['model']:.0%}"
+    else:
+        if bc.get("kind") == "skip": why = "bot: " + bc["line"].split(" · ", 1)[-1]
+        elif bc.get("kind") in ("in play", "no call"): why = "bot: no call yet · " + bc["line"].split(" · ", 1)[-1]
+        elif not BOT["topic"]: why = "bot not connected (type your ntfy topic in the BOT panel)"
+        else: why = "no call from the bot this round yet"
+    if lg.get("on") and "LAG" not in fired and lg["side"] == side: fired.append("LAG")
+    ch = out.get("chart") or {}
+    if side and (ch.get("4h") or {}).get("trend") == ("bullish" if side == "UP" else "bearish"): fired.insert(0, "TREND")
+    first = next((x for x in CALLS.get(c, []) if x["t1"] == int(m["t1"]) and x["branch"] != "flip"), None)
+    kb = out.get("kbook") or {}; ya, yb = kb.get("ya"), kb.get("yb")
+    up_side = side == "UP" if side else (out.get("kmid") or 0.5) >= 0.5
+    ask = (ya if up_side else (1 - yb if yb is not None else None)) if ya is not None else None
+    out["verdict"] = dict(word=word, side=side, fired=fired, why=why[:260], ask=ask, called_min=first["minute"] if first else None,
+                          branch=first["branch"] if first else None)
+    # gate array
+    G = []; f1 = out.get("flow1") or {}
+    if f1.get("share") is not None and f1.get("n", 0) >= 5:
+        bs = f1["share"]; heavy = "UP" if bs >= 0.5 else "DOWN"; strong = max(bs, 1 - bs) >= 0.70
+        G.append(dict(name="PRESSURE", st=("bad" if side and heavy != side else "warn") if strong else "ok",
+                      txt=f"{bs * 100:.1f}% taker buy · {f1['buy'] + f1['sell']:.4g} {c}/60s" + (f" · {heavy} pressure" if strong else "")
+                          + (" · against the call" if strong and side and heavy != side else "")))
+    r1h = (ch.get("1h") or {}).get("trend"); r60 = (out.get("ret") or {}).get("r60")
+    if r1h:
+        against = bool(side) and r1h == ("bearish" if side == "UP" else "bullish")
+        G.append(dict(name="REGIME 1H", st="warn" if against else "ok", txt=r1h + (f" · ret1h {r60:+.2f}σ" if r60 is not None else "") + (" · against the call" if against else "")))
+    if (ch.get("4h") or {}).get("trend"):
+        G.append(dict(name="TREND 4H", st="ok", txt=ch["4h"]["trend"] + (" · with the call" if "TREND" in fired else "")))
+    age_p = now - s["px_t"] if s["px_t"] else 99; age_k = now - kb["t"] if kb.get("t") else 99; age = max(age_p, age_k)
+    G.append(dict(name="DATA FRESHNESS", st="ok" if age < 6 else "warn" if age < 30 else "bad", txt=f"{'fresh' if age < 6 else 'stale'} · price {age_p:.1f}s · Kalshi {age_k:.1f}s"))
+    if ya is not None and yb is not None:
+        spr = ya - yb; ok = spr <= 0.03 and (ask is None or 0.05 <= ask <= 0.95)
+        G.append(dict(name="EXECUTION", st="ok" if ok else "warn", txt=f"spread {spr * 100:.0f}¢" + (f" · ask {ask * 100:.0f}¢" if ask is not None else "") + (" · inside limits" if ok else " · wide or extreme")))
+    if lk:
+        G.append(dict(name="LOCK RULE", st="ok" if lk["met"] else "idle", txt=f"{lk['side']} {lk['z']:.2f}σ (needs 2.5) · {out['tl']:.1f} min left (3-8) · ask {lk['ask'] * 100:.0f}¢ (80-97)" + (" · MET" if lk["met"] else "")))
+    if lg.get("model") is not None:
+        G.append(dict(name="LAG", st="ok" if lg.get("on") else "idle", txt=f"{lg['side']} {lg['disc'] * 100:+.0f}¢ under the bot's model {lg['model']:.0%}" + ("" if lg.get("tested") else " · UP lags untested")))
+    cs = out.get("consistency")
+    if cs: G.append(dict(name="CALL CHECK", st="bad" if cs["warn"] else "ok", txt="; ".join(cs["warn"]) if cs["warn"] else f"live data backs {cs['side']}"))
+    bk = out.get("book")
+    if bk: G.append(dict(name="BOOK", st="warn" if (bk["fake_buy"] + bk["fake_sell"]) else "ok", txt=f"{'buy' if bk['imb'] >= 0 else 'sell'} side heavier {abs(bk['imb']) * 100:.0f}% near price · pulled walls {bk['fake_buy']} buy / {bk['fake_sell']} sell"))
+    if out.get("sigma_usd"): G.append(dict(name="SIGMA", st="ok", txt=f"{out['sigma_usd']:.4g} to the close" + (f" · ATR14 (15m) {out['atr14']:.4g}" if out.get("atr14") else "")))
+    out["gates"] = G
+    if cs and cs["warn"]:
+        for w in cs["warn"]: ev(c, m["tk"], now, "⚠ " + w)
+    out["events"] = EVENTS.get((c, int(m["t1"])), [])
+    rows = CALLS.get(c, []); out["calls"] = rows[::-1][:30]
+    out["record"] = dict(w=sum(x["result"] == "WIN" for x in rows), l=sum(x["result"] == "LOSS" for x in rows))
+    out["record_all"] = dict(w=sum(x["result"] == "WIN" for v in CALLS.values() for x in v), l=sum(x["result"] == "LOSS" for v in CALLS.values() for x in v))
 
 
 def candles_json(c):
@@ -447,7 +604,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def start():
-    threading.Thread(target=cb_stream, daemon=True).start()
+    threading.Thread(target=cb_stream, daemon=True).start(); threading.Thread(target=settle_loop, daemon=True).start()
     for c in COINS:
         loop(cb_ticker, 2, 5, c); loop(k_market, 5, 5, c); loop(k_book, 2, 6, c); loop(cb_candles, 15, 60, c)
         loop(cb_book, 2, None, c); loop(cb_trades, 2, None, c); loop(k_trades, 4, None, c); loop(kr_trades, 4, None, c)
