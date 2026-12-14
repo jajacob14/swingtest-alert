@@ -1,6 +1,14 @@
 @echo off
 REM Kalshi live dashboard - read-only, public data. Leave this window open while you use the page.
 cd /d "%~dp0\.."
+if not exist "dashboard\live.py" (
+  echo.
+  echo This was opened from inside the ZIP. Close this window, right-click swingtest-alert-main.zip,
+  echo choose "Extract All...", then open the extracted dashboard folder and double-click start_dashboard again.
+  echo.
+  pause
+  exit /b
+)
 set PY=python
 where py >nul 2>nul && set PY=py
 echo Checking Python packages (first run takes a minute)...
