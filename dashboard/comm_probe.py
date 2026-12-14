@@ -13,21 +13,22 @@ for q, at in (("OIL", "commodities"), ("BRENT", "commodities"), ("NATGAS", "comm
         r = H.get("https://hermes.pyth.network/v2/price_feeds", params=dict(query=q, asset_type=at), timeout=10); j = r.json()
         print("FEEDS", q, r.status_code, [(x["id"][:66], x["attributes"].get("symbol"), x["attributes"].get("generic_symbol")) for x in j][:8])
     except Exception as e: print("FEEDS", q, "ERR", e)
-ids = {}
-for c, sym in SYM.items():
+ids = {"WTI": "67784f72e95ac01337edb7d7bd5bbd1c03669101b7068a620df228ed4e52ef14", "BRENT": "f33ce961935076ef4dc98be75cf2126046eac1bffdcd7a0fa05ccf18b746fda6",
+       "NATGAS": "45f95717fbe158e896415d1cea33814d73e54169022a8f7bcbb815ebef92f71c", "GOLD": "7fd2c87083dd8fd5af2486a43f40b8e444acd77fda4e96263a53421cd079c387",
+       "SILVER": "6afca47e1c79ecd0d2844327efb463478417a9d498dfb0915ce5e88ae6d952d3", "COPPER": "b2b238aeb6ef5a722c5cf278595bf40434e174cac4f88c8ad5b6f5009b548c59",
+       "PLATINUM": "398e4bbc7cbf89d6648c21e08019d878967677753b3096799595c78f805a34e5", "PALLADIUM": "80367e9664197f37d89a07a804dffd2101c479c7c4e8490501bc9d9e1e7f9021"}
+rev = {v: k for k, v in ids.items()}
+for url, prm in (("https://hermes.pyth.network/v2/updates/price/latest", [("ids[]", i) for i in ids.values()] + [("parsed", "true"), ("encoding", "hex")]),
+                 ("https://hermes.pyth.network/v2/updates/price/latest", [("ids[]", "0x" + i) for i in ids.values()]),
+                 ("https://hermes.pyth.network/api/latest_price_feeds", [("ids[]", i) for i in ids.values()])):
     try:
-        r = H.get("https://hermes.pyth.network/v2/price_feeds", params=dict(query=sym.split(".")[-1].split("/")[0]), timeout=10).json()
-        hit = [x for x in r if x["attributes"].get("symbol") == sym]
-        if hit: ids[c] = hit[0]["id"]
-        print("ID", c, sym, ids.get(c))
-    except Exception as e: print("ID", c, "ERR", e)
-if ids:
-    r = H.get("https://hermes.pyth.network/v2/updates/price/latest", params=[("ids[]", i) for i in ids.values()] + [("parsed", "true")], timeout=10); j = r.json()
-    rev = {v.replace("0x", ""): k for k, v in ids.items()}
-    for p in j.get("parsed") or []:
-        pr = p["price"]; px = int(pr["price"]) * 10 ** pr["expo"]
-        print("LIVE", rev.get(p["id"].replace("0x", "")), px, "conf", int(pr["conf"]) * 10 ** pr["expo"], "age", now - pr["publish_time"])
-    print("SSE url ok?", H.get("https://hermes.pyth.network/v2/updates/price/stream", params=[("ids[]", list(ids.values())[0]), ("parsed", "true")], stream=True, timeout=10).status_code)
+        r = H.get(url, params=prm, timeout=10); print("LATEST", url[-30:], r.status_code, r.text[:200].replace("\n", " "))
+        j = r.json(); L = j.get("parsed") if isinstance(j, dict) else j
+        for p in L or []:
+            pr = p["price"]; px = int(pr["price"]) * 10 ** pr["expo"]
+            print("   LIVE", rev.get(p["id"].replace("0x", "")), px, "conf", int(pr["conf"]) * 10 ** pr["expo"], "age", round(now - pr["publish_time"], 1))
+        break
+    except Exception as e: print("   ERR", e)
 for c, sym in SYM.items():
     try:
         r = H.get("https://benchmarks.pyth.network/v1/shims/tradingview/history", params=dict(symbol=sym, resolution="1", **{"from": int(now - 3600), "to": int(now)}), timeout=15); j = r.json()
