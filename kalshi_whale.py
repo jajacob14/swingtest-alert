@@ -1692,8 +1692,14 @@ def projection(c, q, up=None):
         f["lsup"] = float(np.sign(ls[1])) if ls else 0.0; f["lres"] = float(np.sign(lr_[1])) if lr_ else 0.0
         z = [(f.get(k, 0.0) - m_) / (sd or 1) for k, m_, sd in zip(pj["feats"], pj["mean"], pj["std"])]
         mu = float(pj.get("b0", 0.0) + np.dot(z, pj["beta"])); s_ = float(pj.get("sB", s_))
-    out = dict(px=px, mid=px * math.exp(mu * sh), lo80=px * math.exp((mu - 1.2816 * s_) * sh), hi80=px * math.exp((mu + 1.2816 * s_) * sh))
+    q80 = float(pj.get("q80", 1.2816 * s_))                 # 80% range half-width (σ units), sized to the coverage seen on unseen days
+    out = dict(px=px, mid=px * math.exp(mu * sh), lo80=px * math.exp((mu - q80) * sh), hi80=px * math.exp((mu + q80) * sh))
     if st: out["p_up"] = float(ncdf((math.log(px / st) / sh + mu) / s_))
+    bl = pj.get("blend"); bk = live_book(q.get("tk")) if q.get("tk") else None
+    km = ((bk[0] + bk[1]) / 2 if bk else (q["bid"] + q["ask"]) / 2 if q.get("bid") is not None and q.get("ask") is not None else None)
+    if bl and km is not None:                                # best-calibrated: Kalshi's price + the pattern drift (fitted on older days)
+        km = min(max(km, 0.01), 0.99); x = bl[0] + bl[1] * math.log(km / (1 - km)) + bl[2] * mu / s_
+        out["p_up"] = 1 / (1 + math.exp(-x)); out["k"] = km
     return out
 
 
@@ -1704,7 +1710,7 @@ def proj_sub(c, q):
     st = box_target(c, q)
     return (f"🎯 close ≈ {sfmt(p['mid'])} (80%: {sfmt(p['lo80'])}–{sfmt(p['hi80'])})"
             + (f" · ends {'UP' if p['p_up'] >= 0.5 else 'DOWN'} {max(p['p_up'], 1 - p['p_up']):.0%} vs target {sfmt(st)}" if "p_up" in p else "")
-            + ("" if (_PROJ or {}).get("use_drift") else " · from price + volatility (patterns tested: no edge)"))
+            + (" · patterns: recent moves tend to pull back" if (_PROJ or {}).get("use_drift") else " · price + volatility (patterns tested: no steady edge)"))
 
 
 def chart_word(r):
