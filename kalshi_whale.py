@@ -1592,6 +1592,73 @@ def chart_keys(c, up, t):
     return out
 
 
+# 📦 chart boxes (2026-12-14, user sent photos of a TradingView chart: "These gaps and grey boxes at the trend lines for lows
+# … integrated into the backtesting for calls"). Fair-value gaps, order blocks, swing lows/highs and liquidity sweeps from
+# CLOSED candles (trend.boxes): crypto from Coinbase 1-min candles (+5-min), refreshed every minute; commodities from Yahoo
+# 5-min futures (+15-min, Yahoo's feed can lag a few minutes), every 5 minutes. research_smc.py (58 days, 81k crypto + 59k
+# commodity checks): no box read beat Kalshi's price in both halves (0 of 59 / 0 of 43), nor split the bot's real calls
+# consistently, so this line is information only — not in the call rules or the guard.
+_BOX = {"t": 0, "m": {}, "err": ""}
+
+
+def box_refresh():
+    import trend as T
+    while True:
+        now = time.time(); out = {}
+        for c in COMMS:
+            try:
+                if CRYPTO:
+                    if not SPOT.get(c): continue
+                    d1 = T.coinbase_candles(SPOT[c], now - 8 * 3600, now, 60); tfs = (("1m", d1, 10), ("5m", T.resample(d1, 300), 4))
+                elif c in T.YF: d1 = T.yahoo_bars(T.YF[c], "5m", 2); tfs = (("5m", d1, 6), ("15m", T.resample(d1, 900), 3))
+                else: continue
+                if len(d1) < 60: continue
+                bx, sw, lows_highs = [], 0, (None, None)
+                for k_, (tf, d, n) in enumerate(tfs):
+                    sn = T.boxes(d, tf, n_sw=n, snaps=[now]).get(now) or {}
+                    bx += sn.get("boxes", []); sw = sw or sn.get("sweep", 0)
+                    if k_ == 0 and sn: lows_highs = (sn.get("swl"), sn.get("swh"))
+                g = float(np.median(np.diff(d1.ts.values))); done = d1[d1.ts + g <= now]
+                out[c] = dict(boxes=bx, sweep=sw, sw=lows_highs, px=float(done.c.iloc[-1]) if len(done) else None,
+                              opens=dict(zip(d1.ts.astype(int), d1.o)))
+            except Exception as e: _BOX["err"] = f"{c}: {e}"
+            time.sleep(0.2)
+        if out: _BOX["m"], _BOX["t"] = out, time.time()
+        time.sleep(max(5.0, (60 if CRYPTO else 300) - (time.time() - now)))
+
+
+def box_target(c, q):
+    """The price the window must beat: Kalshi's strike for crypto; for commodities the futures price at the window's start."""
+    if CRYPTO: return q.get("strike")
+    r = _BOX["m"].get(c) or {}; t0 = int(q.get("t1", 0)) - 900
+    return (r.get("opens") or {}).get(t0)
+
+
+def box_sub(c, q, up):
+    """'📦 1m gap 87,410–87,455 under the price guards UP · 5m supply block 87,610–87,640 just ahead · swept the lows'."""
+    import trend as T
+    r = _BOX["m"].get(c) if time.time() - _BOX["t"] < (180 if CRYPTO else 900) else None
+    if not r: return ""
+    px = (spot_now(c, q, time.time()) if CRYPTO else None) or r.get("px"); st = box_target(c, q)
+    if not px: return ""
+    rd = T.box_read(dict(boxes=r["boxes"], sweep=r["sweep"]), px, st, up) if st else {}
+    s = 1 if up else -1; lo_, hi_ = (min(px, st), max(px, st)) if st else (px, px); d = abs(px - st) if st else px * 0.002
+    nm = lambda b: f"{b[4]} {'demand' if b[1] > 0 else 'supply'} {'gap' if b[0] == 'gap' else 'block'} {sfmt(b[2])}–{sfmt(b[3])}"
+    bits = []
+    between = [b for b in r["boxes"] if st and b[3] > lo_ and b[2] < hi_]
+    g = [b for b in between if b[1] == s]; a = [b for b in between if b[1] == -s]
+    if g: bits.append(f"✅ {nm(g[-1])} between price and target guards {'UP' if up else 'DOWN'}" + (f" (+{len(g) - 1} more)" if len(g) > 1 else ""))
+    if a: bits.append(f"⚠ {nm(a[-1])} between price and target points the other way")
+    ahead = [b for b in r["boxes"] if b[1] == -s and ((up and px < b[2] <= px + d) or (not up and px - d <= b[3] < px))]
+    if ahead: bits.append(f"⚠ {nm(ahead[-1])} just ahead")
+    if rd.get("inside"): bits.append(f"price inside a {'demand' if rd['inside'] > 0 else 'supply'} box")
+    if r.get("sweep"): bits.append("swept the lows and reclaimed" if r["sweep"] > 0 else "swept the highs and rejected")
+    if not bits:
+        nb = sorted(r["boxes"], key=lambda b: min(abs(b[2] - px), abs(b[3] - px)))[:1]
+        if nb: bits.append(f"nearest {nm(nb[0])}")
+    return ("📦 " + " · ".join(bits)) if bits else ""
+
+
 def chart_word(r):
     return {"bullish": "▲ bullish", "bearish": "▼ bearish"}.get(r["trend"], "↔ mixed")
 
@@ -2058,6 +2125,9 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
         try:
             if (ct_ := chart_sub(c, f["up"] if f else lk["up"] if lk else up)): sub.append(ct_)
         except Exception as e: print("chart_sub:", e, flush=True)
+        try:
+            if (bx_ := box_sub(c, q, f["up"] if f else lk["up"] if lk else up)): sub.append(bx_)
+        except Exception as e: print("box_sub:", e, flush=True)
     yb, ya = live_book(tk) or (q["bid"], q["ask"])
     if (pn := pattern_note(L_, c, q, tk)): sub.append(pn)
     if (pb := path5_txt(c, tk, q, f["up"] if f else up)): sub.append(pb)
@@ -3570,6 +3640,7 @@ def live():
     threading.Thread(target=book_loop, daemon=True).start()            # live order book for the open windows
     if CRYPTO: threading.Thread(target=spot_stream, daemon=True).start()   # live coin prices
     threading.Thread(target=chart_refresh, daemon=True).start()           # 📈 1h/4h closed-candle trend reads
+    threading.Thread(target=box_refresh, daemon=True).start()             # 📦 gaps / order blocks / sweeps
     while time.time() - t0 < maxmin * 60:
         if _NTFY["bail"]: print("ntfy keeps rejecting this runner (429): ending the run so the chain restarts on a fresh runner", flush=True); break
         loop0 = time.time()
