@@ -12,7 +12,7 @@
    "trend_k": 0.6,
    "score_t": 0.9,
    "score_w": 0.5,
-   "lag": 0.1,
+   "lag": 0.05,
    "lag_sides": [
     "DOWN"
    ],
@@ -37,20 +37,28 @@
     8
    ],
    "lag_floor": 0.4,
-   "lag_cap": 0.7
+   "lag_cap": 0.7,
+   "lag_strong": 0.1
   },
   "tested": {
    "days": 6,
-   "calls": 145,
-   "right": 0.683,
-   "per": 0.251,
+   "calls": 374,
+   "right": 0.666,
+   "per": 0.154,
    "flip": null,
-   "perday": 24,
-   "ask": 0.53,
-   "halves": "older +16.3% (102 calls) \u00b7 newer +46.2% (43 calls)"
+   "perday": 62,
+   "ask": null,
+   "halves": "older +10.2% (223 calls) · newer +23.0% (151 calls)",
+   "strong": {
+    "calls": 152,
+    "right": 0.678,
+    "per": 0.232,
+    "perday": 25,
+    "halves": "older +14.4% · newer +41.8%"
+   }
   },
   "at": "2026-12-14",
-  "note": "research_lag_c.py crypto9, bot model % vs the live ask (pred_log): DOWN, \u226510\u00a2 under the model, 4-8 min left, paid 40-70\u00a2. crypto channel: 62 calls, 71% right, +26.4%/$ (both halves). Only 6 days: re-check weekly. The 90%-bar SCORER setting (research_engine.py) was 92.9% right but -0.8%/$ after fees."
+  "note": "research_laggrid.py crypto9 (pred_log, bot model % vs the ask at each sheet, first per window): DOWN, ≥5¢ under the model, 4-8 min left, ask 40-70¢ → 62 calls/day, 66.6% right, +15.4%/$ (older +10.2%, newer +23.0%). STRONG tier = ≥10¢ (the old rule): 25/day, 67.8%, +23.2%/$. crypto channel: 30/day, 66.3%, +14.1%/$ (older +5.9%, newer +26.9%). UP-side lags lost in the older half: off. Only 6 days: re-check weekly."
  },
  "commodity": {
   "params": {

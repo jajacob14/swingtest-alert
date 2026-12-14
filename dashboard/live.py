@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-14.5 · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-14.6 · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
@@ -58,10 +58,10 @@ GROUP = {**{c: "crypto" for c in COINS}, **{c: "commodity" for c in COMMS}}
 SERIES = {c: f"KX{c}15M" for c in MARKETS}
 YH = requests.Session(); YH.headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 LOCK_Z, LOCK_LO, LOCK_HI, LOCK_TL = 2.5, 0.80, 0.97, (3.0, 8.0)        # same as kalshi_whale.py
-LAG_MIN = float(os.getenv("LAG_MIN", 0.10))                             # ⏱ lag: a side priced this far under its fair value
+LAG_MIN = float(os.getenv("LAG_MIN", 0.05))                             # ⏱ lag: a side priced this far under its fair value
 LAG_AGE = 240                                                           # use the bot's model % for up to 4 min after its push
 LAG_SIDES = os.getenv("LAG_SIDES", "DOWN")                               # only DOWN lags paid in both halves (UP lost in older days)
-LAG_NOTE = "tested 6 days (DOWN, 4-8 min left, 40-70¢): 68% right at ~53¢, +25%/$ (both halves)"
+LAG_NOTE = "tested 6 days (DOWN, 4-8 min left, 40-70¢): ≥5¢ 67% right, +15%/$ · STRONG ≥10¢ 68% right, +23%/$ (both halves)"
 
 
 def _proj(d):
@@ -598,7 +598,7 @@ def lag(c, out, now):
     if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE:
         ask = kb["ya"] if bm["side"] == "UP" else 1 - kb["yb"]; disc = bm["p"] - ask; sg = 1 if bm["side"] == "UP" else -1
         r.update(side=bm["side"], disc=disc, ask=ask, model=bm["p"], age=now - bm["t"], tested=bm["side"] in LAG_SIDES,
-                 on=disc >= LAG_MIN and 0.05 <= ask <= 0.95 and bm["side"] in LAG_SIDES)
+                 on=disc >= LAG_MIN and 0.40 <= ask <= 0.70 and bm["side"] in LAG_SIDES)
         old = [p for t, p in s["ticks"] if now - 35 <= t <= now - 25]
         if old and s["px"] and out.get("sigma_usd"):
             sv = out["sigma_usd"] / s["px"] / math.sqrt(max(out["tl"] - 0.5, 0.25))
@@ -775,21 +775,21 @@ def run_engine(c, out, now, comm, age):
     st = ENG_ST.setdefault(key, {})
     if "call" not in st:                                         # dashboard restarted mid-window: the call it made stays
         old = next((y for y in ENG_CALLS if y["c"] == c and y["t1"] == key[1]), None)
-        if old: st["call"] = dict(side=old["side"], branch=old["branch"], tl=old["tl"], ask=old["ask"], k=None, fair=None)
+        if old: st["call"] = dict(side=old["side"], branch=old["branch"], tl=old["tl"], ask=old["ask"], k=None, fair=None, tier=old.get("tier"))
     if "call" not in st and GROUP[c] == "crypto":                # the phone bot's ⭐ ⏱ LAG call (same tested rule, checked every minute)
         bc = next((y for y in CALLS.get(c, []) if y["t1"] == key[1] and y["branch"] == "model+lag" and y.get("ask")), None)
         if bc:                                                   # becomes this window's call here too, at the bot's price, so phone and page match
             tl_ = round(max(0.0, (key[1] - bc["t"]) / 60), 2)
-            st["call"] = dict(side=bc["side"], branch="LAG", tl=tl_, ask=bc["ask"], k=None, fair=None)
+            st["call"] = dict(side=bc["side"], branch="LAG", tl=tl_, ask=bc["ask"], k=None, fair=None, tier="STRONG")   # the bot uses the ≥10¢ rule
             with ENG_LOCK:
-                ENG_CALLS.append(dict(c=c, t1=key[1], tk=m.get("tk"), side=bc["side"], branch="LAG", ask=bc["ask"], tl=tl_,
+                ENG_CALLS.append(dict(c=c, t1=key[1], tk=m.get("tk"), side=bc["side"], branch="LAG", tier="STRONG", ask=bc["ask"], tl=tl_,
                                       minute=int(max(1, min(15, 15 - tl_ + 1))), t=int(bc["t"]), result=None, src="bot"))
             eng_save(); ev(c, None, now, f"🧭 took the bot's ⭐ LAG call: {bc['side']} at {bc['ask'] * 100:.0f}¢", t1=key[1])
     o = EN.step(x, EP[GROUP[c]], st)
     if o.get("new"):
         k = o["called"]
         with ENG_LOCK:
-            ENG_CALLS.append(dict(c=c, t1=int(m["t1"]), tk=m.get("tk"), side=k["side"], branch=k["branch"], ask=k["ask"], tl=round(k["tl"], 2),
+            ENG_CALLS.append(dict(c=c, t1=int(m["t1"]), tk=m.get("tk"), side=k["side"], branch=k["branch"], tier=k.get("tier"), ask=k["ask"], tl=round(k["tl"], 2),
                                   minute=int(max(1, min(15, 15 - k["tl"] + 1))), t=int(now), result=None))
         eng_save()
     if o.get("flip"):
@@ -869,7 +869,7 @@ def terminal(c, out, now):
     out["eng"] = dict(win=[lo, hi], lean=o.get("lean"), lean_branch=None if side else o.get("branch"), blocked=o.get("blocked") or [],
                       tested=(ENG_INFO.get(GROUP[c]) or {}).get("tested"), cap=P["lag_cap"] if lagonly else P["cap"], branches=list(P["branches"]))
     out["verdict"] = dict(word=word, side=side, fired=fired, why=why[:260], ask=ask, called_min=int(max(1, min(15, 15 - k["tl"] + 1))) if side else None,
-                          branch=k.get("branch"), lean=lean)
+                          branch=k.get("branch"), tier=k.get("tier") if side else None, lean=lean)
     mine = [x for x in ENG_CALLS if x["c"] == c and x["t1"] > now - 43200]
     out["eng_calls"] = mine[::-1][:30]
     gall = [x for x in ENG_CALLS if GROUP.get(x["c"]) == GROUP[c] and x["t1"] > now - 43200]
@@ -936,7 +936,8 @@ def story(c, out, now):
         L.append(dict(k="🧭", t="engine: " + t, tone="",
                       s=(f"opens in {tl - hi:.1f} min" if tl is not None and tl > hi else "waiting · " + (V.get("why") or "no branch fired").split(" · ")[0][:40])))
     tt = EG.get("tested")
-    if tt: L.append(dict(k="🧪", t=f"tested {tt['days']} days: {tt['right'] * 100:.0f}% right at {tt['ask'] * 100:.0f}¢ avg, {tt['per'] * 100:+.0f}% per $ after fees"
+    if tt: L.append(dict(k="🧪", t=f"tested {tt['days']} days: {tt['right'] * 100:.0f}% right" + (f" at {tt['ask'] * 100:.0f}¢ avg" if tt.get("ask") else "") + f", {tt['per'] * 100:+.0f}% per $ after fees"
+                          + (f" · STRONG tier (≥10¢ gap) {tt['strong']['right'] * 100:.0f}% right, {tt['strong']['per'] * 100:+.0f}%/$" if tt.get("strong") else "")
                           + (f", {tt['flip'] * 100:.1f}% flipped" if tt.get("flip") is not None else "") + f", ~{tt['perday']:.0f} calls/day (all coins)"
                           + (f" · {tt['halves']}" if tt.get("halves") else ""), tone="",
                           s=f"{tt['right'] * 100:.0f}% · {tt['per'] * 100:+.0f}%/$ · {tt['days']}d"))

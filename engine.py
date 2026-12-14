@@ -166,7 +166,10 @@ def step(x, p, st):
     S = _sides(x)[side]
     st["call"] = dict(side=side, branch=b, tl=tl, ask=S["ask"], k=S["k"], fair=S["fair"])
     if b == "LAG" and p.get("lag_src") == "model":
-        why = f"LAG: buy {side} at {S['ask'] * 100:.0f}¢, the bot's model says {x['model']['p'] * 100:.0f}% ({(x['model']['p'] - S['ask']) * 100:.0f}¢ cheap) · Kalshi hasn't caught up"
+        gap = x["model"]["p"] - S["ask"]
+        st["call"]["tier"] = "STRONG" if gap >= p.get("lag_strong", 9) else "STANDARD"   # STRONG = the original ≥10¢ rule
+        why = (f"LAG {st['call']['tier']}: buy {side} at {S['ask'] * 100:.0f}¢, the bot's model says {x['model']['p'] * 100:.0f}% "
+               f"({gap * 100:.0f}¢ cheap) · Kalshi hasn't caught up")
     else:
         why = f"{b}: {side} {S['k'] * 100:.0f}¢ on Kalshi, fair {S['fair'] * 100:.0f}%, {S['z']:+.1f}σ past the target"
     out.update(word=side, side=side, branch=b, why=why, new=True, called=st["call"])
