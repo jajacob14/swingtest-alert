@@ -25,6 +25,7 @@ To update later, download the ZIP again and replace the folder (your saved topic
 - **Tabs for all 9 markets:** how far each is above ▲ or below ▼ its target, in $ and %, its distance in σ, Kalshi's UP price, and the bot's live call (⭐ 🔒 🔐 🚨 with ↑/↓).
 - **Verdict:** spot vs the target, distance in σ, the chance UP from price + volatility, Kalshi's price, the 🎯 projection, the last-60-second average in the final minute, and the 🔐 lock rule with its 3 checks. It uses the bot's own math and settings.
 - **The bot's call vs live data:** the bot's current call for the window, with a ⚠ box when price, Kalshi, buying or the 🎯 projection has turned against it. Below it, a line chart of the chance UP over the window, one point a second.
+- **⏱ LAG:** when Kalshi still prices DOWN 10¢ or more under the bot's own model % (from your ntfy pushes, compared with Kalshi's live ask). Tested over 6 days, DOWN lags won 60–64% at about 51¢, +13% to +18% per $, in both halves for both bots. UP lags and lags measured from price alone lost money in tests, so they're shown as information only.
 - **Chart:** 1-min candles with the target line, the 🎯 80% range, 📦 gap/block boxes and swing levels.
 - **Kalshi book** and Kalshi trades over the last 3 minutes.
 - **Coinbase book** in price steps, showing walls, which side is heavier near the price, and 🚩 walls pulled as price got close without trading there.

@@ -31,7 +31,9 @@ COINS = {c: dict(cb=f"{c}-USD", kr=KR.get(c, f"{c}USD"), k=f"KX{c}15M", big=floa
 FIVE = ("BTC", "ETH", "SOL", "XRP", "DOGE")                              # the 5-coin bot; the other 4 come from crypto9
 LOCK_Z, LOCK_LO, LOCK_HI, LOCK_TL = 2.5, 0.80, 0.97, (3.0, 8.0)        # same as kalshi_whale.py
 LAG_MIN = float(os.getenv("LAG_MIN", 0.10))                             # ⏱ lag: a side priced this far under its fair value
-LAG_NOTE = "not yet backtested"
+LAG_AGE = 240                                                           # use the bot's model % for up to 4 min after its push
+LAG_SIDES = os.getenv("LAG_SIDES", "DOWN")                               # only DOWN lags paid in both halves (UP lost in older days)
+LAG_NOTE = "tested 6 days: DOWN lags won 60-64% at 51-52¢, +13% to +18%/$ (both halves)"
 
 
 def _proj(d):
@@ -41,7 +43,7 @@ PROJ = {"kcrypto": _proj("kcrypto"), "kcrypto9": _proj("kcrypto9")}
 S = {c: dict(px=None, px_t=0, ticks=deque(maxlen=1200), book=None, walls={}, pulls=deque(maxlen=60), trades=deque(maxlen=20000), seen=set(),
              kr=deque(maxlen=3000), kr_last=None, mk=None, kbook=None, kh=deque(maxlen=600), lag0=None, ktr=deque(maxlen=600), candles=None, chart=None, boxes=None, err="")
      for c in COINS}
-BOT = dict(feed=deque(maxlen=80), last={}, ok=False, err="", topic=None, gen=0)
+BOT = dict(feed=deque(maxlen=80), last={}, model={}, ok=False, err="", topic=None, gen=0)
 FOCUS = {}                                                                # coin -> last time a page showed it (fast refresh)
 H = requests.Session(); H.headers["User-Agent"] = "kalshi-live-dashboard/1.1"
 TOPIC_FILE = os.path.join(HERE, "ntfy_topic.txt")
@@ -251,13 +253,15 @@ def ntfy_stream(topic, gen):
                         if em == "🚨": side = "UP" if "flipped UP" in rest else "DOWN" if "flipped DOWN" in rest else side
                         elif side is None and up and dn: side = "UP" if rest.find("UP") < rest.find("DOWN") else "DOWN"
                         note_bot(c, t, KIND[em], side, em + " " + c + rest)
+                        mm = re.search(r"model (\d+)%", rest)
+                        if mm and side: BOT["model"][c] = dict(t=t, side=side, p=int(mm.group(1)) / 100)
         except Exception as e: BOT["ok"] = False; BOT["err"] = str(e)[:120]; time.sleep(5)
 
 
 def set_topic(topic):
     topic = (topic or "").strip()
     if topic and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic): raise ValueError("topic can only have letters, numbers, - and _")
-    BOT["gen"] += 1; BOT["topic"] = topic or None; BOT["ok"] = False; BOT["feed"].clear(); BOT["last"].clear()
+    BOT["gen"] += 1; BOT["topic"] = topic or None; BOT["ok"] = False; BOT["feed"].clear(); BOT["last"].clear(); BOT["model"].clear()
     try:
         if topic: open(TOPIC_FILE, "w").write(topic)
         elif os.path.exists(TOPIC_FILE): os.remove(TOPIC_FILE)
@@ -311,26 +315,35 @@ def summary(c, now=None):
 
 
 def lag(c, out, now):
-    """⏱ LAG: Kalshi still prices a side cheaper than the coin's own price says it's worth (Kalshi hasn't caught up yet).
-    discount = fair chance for the side (price + volatility, the 🔐 math) − Kalshi's ask for it."""
+    """⏱ LAG: Kalshi still prices the bot's side ≥10¢ under the bot's own model % (research_lag.py: model − ask ≥ 10¢ made
+    +7% to +9% per $ in both halves on 6 days of live sheets; the same gap from the coin's price alone LOST money at every
+    size, so that one is shown only as information). The model % comes from your ntfy pushes; Kalshi's ask is live."""
     s = S[c]; kb = out.get("kbook")
-    if "p_fair" not in out or not kb or kb.get("ya") is None or kb.get("yb") is None or not (1.0 <= out["tl"] <= 14.5): s["lag0"] = None; return
-    du, dd = out["p_fair"] - kb["ya"], kb["yb"] - out["p_fair"]; up = du >= dd
-    side, disc, ask = ("UP", du, kb["ya"]) if up else ("DOWN", dd, 1 - kb["yb"])
-    sg = 1 if up else -1; r = dict(side=side, disc=disc, ask=ask, fair=out["p_fair"] if up else 1 - out["p_fair"], on=disc >= LAG_MIN and 0.03 <= ask <= 0.97)
-    old = [p for t, p in s["ticks"] if now - 35 <= t <= now - 25]                           # the coin ~30 s ago
-    if old and s["px"] and out.get("sigma_usd"):
-        sv = out["sigma_usd"] / s["px"] / math.sqrt(max(out["tl"] - 0.5, 0.25))
-        r["spot30"] = math.log(s["px"] / old[0]) / (sv * math.sqrt(0.5)) * sg               # σ units, + = toward the side
-    kh = [x for x in s["kh"] if x[1] == out.get("tk") and now - 35 <= x[0] <= now - 25]
-    if kh and "kmid" in out: r["k30"] = (out["kmid"] - kh[0][2]) * sg                     # how far Kalshi followed (¢ toward the side)
-    if r["on"]:
-        if not s["lag0"] or s["lag0"][0] != side or s["lag0"][2] != out.get("tk"): s["lag0"] = (side, now, out.get("tk"))
-        r["since"] = now - s["lag0"][1]
+    if not kb or kb.get("ya") is None or kb.get("yb") is None or not (1.0 <= out.get("tl", 0) <= 14.5): s["lag0"] = None; return
+    r = {}
+    if "p_fair" in out:                                                                       # price-only gap (info)
+        du, dd = out["p_fair"] - kb["ya"], kb["yb"] - out["p_fair"]
+        r["price"] = dict(side="UP" if du >= dd else "DOWN", disc=max(du, dd))
+    bm = BOT["model"].get(c)
+    if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE:
+        ask = kb["ya"] if bm["side"] == "UP" else 1 - kb["yb"]; disc = bm["p"] - ask; sg = 1 if bm["side"] == "UP" else -1
+        r.update(side=bm["side"], disc=disc, ask=ask, model=bm["p"], age=now - bm["t"], tested=bm["side"] in LAG_SIDES,
+                 on=disc >= LAG_MIN and 0.05 <= ask <= 0.95 and bm["side"] in LAG_SIDES)
+        old = [p for t, p in s["ticks"] if now - 35 <= t <= now - 25]
+        if old and s["px"] and out.get("sigma_usd"):
+            sv = out["sigma_usd"] / s["px"] / math.sqrt(max(out["tl"] - 0.5, 0.25))
+            r["spot30"] = math.log(s["px"] / old[0]) / (sv * math.sqrt(0.5)) * sg
+        kh = [x for x in s["kh"] if x[1] == out.get("tk") and now - 35 <= x[0] <= now - 25]
+        if kh and "kmid" in out: r["k30"] = (out["kmid"] - kh[0][2]) * sg
+        if r["on"]:
+            if not s["lag0"] or s["lag0"][0] != bm["side"] or s["lag0"][2] != out.get("tk"): s["lag0"] = (bm["side"], now, out.get("tk"))
+            r["since"] = now - s["lag0"][1]
+        else: s["lag0"] = None
     else: s["lag0"] = None
-    bc = out.get("bot")
-    if bc and bc.get("side"): r["bot"] = "same" if bc["side"] == side else "against"
-    out["lag"] = r
+    if r: out["lag"] = r
+
+
+def m_ok(out, t): return out.get("t0") is not None and t >= out["t0"] - 5
 
 
 def state(c):

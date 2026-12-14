@@ -213,12 +213,14 @@ function render(s) {
   const pu = s.proj ? s.proj.p_up : s.p_fair;
   $("verdict").innerHTML = pu == null ? "–" : `<span class="${ud(pu)}">${pu >= .5 ? "▲ UP" : "▼ DOWN"} ${pct(Math.max(pu, 1 - pu))}</span> <span class="dim" style="font-size:12px">(🎯 projection)</span>`;
   const LG = s.lag;
+  const pg = LG && LG.price ? `price math alone: ${LG.price.side} ${Math.abs(LG.price.disc * 100).toFixed(0)}¢ ${LG.price.disc >= 0 ? "under" : "over"} (that one alone lost money in tests, info only)` : "";
   if (LG && LG.on) {
-    const mv = LG.spot30 != null ? ` The coin moved ${LG.spot30 >= 0 ? "" : "−"}${Math.abs(LG.spot30).toFixed(1)}σ ${LG.spot30 >= 0 ? "toward" : "away from"} ${LG.side} in the last 30 s` + (LG.k30 != null ? `; Kalshi followed ${(LG.k30 * 100).toFixed(0)}¢.` : ".") : "";
+    const mv = LG.spot30 != null ? ` · coin ${LG.spot30 >= 0 ? "moving toward" : "moving away from"} ${LG.side} (${Math.abs(LG.spot30).toFixed(1)}σ in 30 s)` + (LG.k30 != null ? `, Kalshi followed ${(LG.k30 * 100).toFixed(0)}¢` : "") : "";
     $("lagbox").innerHTML = `<div class="lagon"><div style="font-size:16px;font-weight:800" class="warn">⏱ LAG · ${LG.side} is ${(LG.disc * 100).toFixed(0)}¢ cheap</div>
-      <div>Kalshi asks <b>${cents(LG.ask)}</b> for ${LG.side}; the coin's price says <b>${pct(LG.fair)}</b>.${mv}</div>
-      <div class="dim" style="font-size:12px">${LG.since != null ? `cheap for ${LG.since.toFixed(0)} s` : ""}${LG.bot ? ` · ${LG.bot === "same" ? "✓ same side as the bot's call" : "⚠ against the bot's call"}` : ""}${s.lag_note ? " · " + esc(s.lag_note) : ""}</div></div>`;
-  } else $("lagbox").innerHTML = LG ? `<div class="dim" style="font-size:12px;margin-bottom:6px">⏱ No lag: ${LG.side} is ${LG.disc >= 0 ? (LG.disc * 100).toFixed(0) + "¢ under" : (-LG.disc * 100).toFixed(0) + "¢ over"} its fair value (flags at ${(s.lag_min * 100).toFixed(0)}¢)</div>` : "";
+      <div>Kalshi asks <b>${cents(LG.ask)}</b> for ${LG.side}; the bot's model says <b>${pct(LG.model)}</b>${mv}.</div>
+      <div class="dim" style="font-size:12px">${LG.since != null ? `cheap for ${LG.since.toFixed(0)} s · ` : ""}model from the push ${LG.age.toFixed(0)} s ago · ${esc(s.lag_note || "")}</div>
+      <div class="dim" style="font-size:11px">${esc(pg)}</div></div>`;
+  } else $("lagbox").innerHTML = LG ? `<div class="dim" style="font-size:12px;margin-bottom:6px">⏱ No lag${LG.model != null && !LG.tested && LG.disc >= s.lag_min ? ` (UP gap ${(LG.disc * 100).toFixed(0)}¢ under the bot's model ${pct(LG.model)}: UP lags didn't pay in tests)` : LG.model != null ? `: ${LG.side} ${LG.disc >= 0 ? (LG.disc * 100).toFixed(0) + "¢ under" : (-LG.disc * 100).toFixed(0) + "¢ over"} the bot's model ${pct(LG.model)} (flags at ${(s.lag_min * 100).toFixed(0)}¢)` : " (waiting for the bot's model % from a push)"} · ${esc(pg)}</div>` : "";
   $("pfair").innerHTML = s.p_fair == null ? "–" : `<span class="${ud(s.p_fair)}">${pct(s.p_fair)}</span>`;
   $("kmid").innerHTML = s.kmid == null ? "–" : `<span class="${ud(s.kmid)}">${cents(s.kmid)}</span>` + (s.kbook ? ` <span class="dim">(bid ${cents(s.kbook.yb)} / ask ${cents(s.kbook.ya)})</span>` : "");
   $("pproj").innerHTML = s.proj ? `<span class="${ud(s.proj.p_up)}">${pct(s.proj.p_up)}</span>` : "–";

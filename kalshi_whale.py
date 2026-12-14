@@ -1748,6 +1748,36 @@ def chart_sub(c, up):
 SK_TAG = "§SK§"   # end of a 🚫 line: "§SK§" = in play, "§SK§reason|detail" = skip (arrange() groups them)
 
 
+# ⏱ LAG (research_lag.py, 2026-12-14; user: the terminal "called down and … indicated … a lag call showing it's a
+# discounted buy"). Kalshi still prices the model's side ≥10¢ under the model's own chance. Tested 6 days of graded
+# sheet predictions (pred_log, live asks only): see LAG_REC. The same idea from the coin's price alone (spot vs Kalshi,
+# 2-second ticks, 22 days) LOST money at every size, so the tag is driven by the model, never by price math alone.
+# Clean test (live-ask rows only, 2026-12-09 → 12-14, one pick per window, taker fee): model − ask ≥ 10¢ on the DOWN side
+# won 64% at 52¢, +18%/$ (5-coin, n 97; older +21% / newer +13%) and 60% at 51¢, +13%/$ (9-coin, n 235; +12% / +17%).
+# UP-side lags lost money in the older half on both (−18% / −33%), so only DOWN is tagged (KW_LAG_SIDES). Info, not a ⭐ call;
+# pred_log keeps grading it (daily review re-runs research_lag_c.py).
+LAG_MIN = E("KW_LAG_MIN", 0.10)
+LAG_SIDES = E("KW_LAG_SIDES", "DOWN")
+LAG_REC = " · tested 6 days: DOWN lags +13% to +18%/$"
+
+
+def lag_tag(p, up, px, tl):
+    if not CRYPTO or px is None or ("UP" if up else "DOWN") not in LAG_SIDES: return ""
+    ps = p if up else 1 - p; disc = ps - px
+    if disc < LAG_MIN or not 0.05 <= px <= 0.95 or tl < 1: return ""
+    return f" · ⏱ LAG {disc * 100:.0f}¢ cheap (model {ps:.0%} vs ask {cents(px)}{LAG_REC})"
+
+
+def lag_head(rows):
+    """' · ⏱ BTC↓, SOL↑' for the push title when any sheet line carries a ⏱ LAG tag."""
+    out = []
+    for x in rows:
+        if "⏱ LAG" not in x: continue
+        m_ = re.match(r"^\S+\s+([A-Z0-9]+) ·.*?\b(UP|DOWN)\b", x)
+        if m_ and m_.group(1) not in [o[:-1] for o in out]: out.append(m_.group(1) + ("↑" if m_.group(2) == "UP" else "↓"))
+    return (" · ⏱ " + ", ".join(out[:4])) if out else ""
+
+
 def skip_why(L_, c, p, mid, q, sh):
     """Why no ⭐ call can come from this market this window ('' after the tag = still in play), like the oilalerts
     skip list: holiday hours · 🧠 paused · already decided (over the call price cap) · too late (no new calls under
@@ -1770,7 +1800,8 @@ def skip_why(L_, c, p, mid, q, sh):
     except Exception as e: print("skip_why:", c, e, flush=True)
     m = live_mid(tk, p if mid is None else mid); ps, ms = max(p, 1 - p), (m if up else 1 - m)   # same live book as the ask
     pred_note(c, tk, q, up, p, m, px, ("skip: " + k) if k else "in play", sh)
-    return SK_TAG + f"{k}|{dt_}|predicts {'UP' if up else 'DOWN'} · model {ps:.0%} · Kalshi {ms * 100:.0f}¢" + (f" · ask {cents(px)}" if px else "")
+    return (SK_TAG + f"{k}|{dt_}|predicts {'UP' if up else 'DOWN'} · model {ps:.0%} · Kalshi {ms * 100:.0f}¢" + (f" · ask {cents(px)}" if px else "")
+            + (lag_tag(p, up, px, q.get("tl", 0)) if k in ("", "too late for a call") or k.startswith("quiet") else ""))
 
 
 # 📝 every lean the sheets show (calls, 👀 in play, 🙈 skipped) with its prediction, graded at the close (2026-12-09,
@@ -2155,7 +2186,7 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
     if ev_ == "new":
         bp = buy_px(L_, tk, up, q); st = sh.get("setup")
         sh["pushed"] = time.time()
-        line = f"⭐ {c} · BUY {d}{whale_tag(L_, tk, up)} ≤{cents(bp)} {arrow(q, up)}" + tested(st)
+        line = f"⭐ {c} · BUY {d}{whale_tag(L_, tk, up)} ≤{cents(bp)} {arrow(q, up)}" + tested(st) + lag_tag(p, up, bp, q.get("tl", 0))
         sub.append(sell_plan(bp, q["tl"], q["t1"]).replace(" → ", "", 1) + spread_note(q))
     elif f and ev_ in ("flip", "against"):
         fd = "UP" if f["up"] else "DOWN"; line = f"🚨 {c} · flipped {d} — sell your {fd}" + gated_txt({}, p, mid, q["tl"], c)
@@ -3390,7 +3421,7 @@ def update9_c(L_, R, upd, b):
         # with no call the title says where each market is leaning, so the lock screen still tells you something
         head = ("🔒 " + ", ".join(calls)) if calls else "no call yet"
         if leans: head += " · leaning " + ", ".join(leans[:6])
-        rows = arrange(rows) + ([""] + [tl_] if (tl_ := today_line(L_)) else [])
+        rows = arrange(rows) + ([""] + [tl_] if (tl_ := today_line(L_)) else []); head += lag_head(rows)
         if newc: notify(f"⭐ BUY {', '.join(newc)} · {m} · {et(b)}" + (f" · {head}" if calls and len(calls) > len(newc) else ""), "\n".join(rows), 5, link)   # lock-screen first: urgent
         elif nflip: notify(f"🚨 {et(b)} · {m} · {nflip} reversal · {head}", "\n".join(rows), 4)
         else: notify(f"🔄 {et(b)} · {m} · {head}", "\n".join(rows), 3 if calls else 2)
@@ -3577,6 +3608,7 @@ def final_c(L_, R, fin, b):
     if SELECT: rows = arrange(rows)
     pick = (("🔒 " if SELECT else "⭐ ") + ", ".join(strong)) if strong else ("no call" if SELECT else "no strong picks")
     if SELECT and leans: pick += " · leaning " + ", ".join(leans[:6])
+    if SELECT: pick += lag_head(rows)
     notify((f"⭐ BUY {', '.join(newf)} · " if newf else "") + f"🏁 Final {et(b)} · {pick} · {'5' if OIL else '3-4' if COMPACT else '5'} min left" + (" · last call chance before the late swings" if OIL else ""),
            "\n".join(rows + ([""] + tail if tail else [])), 5 if newf else 4 if flips else 3, f"{WEB}/{K15[list(fin)[0]].lower()}" if fin else None)
 
