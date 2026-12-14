@@ -1,0 +1,129 @@
+"""Signal engine for the live terminal (2026-12-14), framed like the KALSHIX 15M terminal the user recorded — built fresh, not
+the old bots' models. One snapshot of a 15-min window in, one decision out:
+
+  SELECTION STACK  TREND › SCORER › LAG › RETEST › FALLBACK   (first branch that fires makes the call; the call locks)
+                   FLIP                                        (after a call: the other side has clearly taken over)
+  GATE ARRAY       EXECUTION · DATA FRESHNESS · PRESSURE VETO · REGIME 1H · MAJORITY SIGNS · SIGMA   (any 'bad' gate blocks)
+
+Inputs are the same numbers the dashboard shows: the window's σ distance (z = ln(price / target) / (σ·√(min left − 0.5)),
+σ = 30 one-minute returns), Kalshi's bid/ask, price moves in σ (1/5/15/60 min), the 1h and 4h trends, taker pressure and
+data age. Everything is per side: s = +1 for UP, −1 for DOWN. research_engine.py backtests it (older/newer halves) and
+writes the fitted settings to engine.json; the dashboard reads them."""
+import json, math, os
+
+Phi = lambda x: 0.5 * (1 + math.erf(x / math.sqrt(2)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+DEFAULT = dict(
+    win=(3.0, 7.0),          # call window in minutes LEFT (user: calls a few minutes later, not flips at the 10-7 mark)
+    cap=0.92,                # never buy a side above this
+    floor=0.55,              # ... or below this (a coin flip isn't a call)
+    max_spread=0.04,
+    trend_z=0.5, trend_k=0.60,
+    score_t=0.80, score_w=0.5,          # SCORER: w·fair(z) + (1−w)·Kalshi ≥ score_t
+    lag=0.10, lag_sides=("DOWN",),      # LAG: fair − ask ≥ lag (research_lag: only DOWN paid in both halves)
+    retest_touch=0.30, retest_z=1.0, retest_k=0.60,
+    fb_tl=5.0, fb_z=2.0, fb_k=0.85,     # FALLBACK late in the window
+    flip_z=1.5, flip_k=0.80,
+    regime_r60=1.0, majority=4, press=0.70, max_age=10.0,
+    branches=("TREND", "SCORER", "LAG", "RETEST", "FALLBACK"),
+)
+
+
+def load(group="crypto"):
+    p = dict(DEFAULT)
+    try: p.update((json.load(open(os.path.join(HERE, "engine.json"))).get(group) or {}).get("params") or {})
+    except Exception: pass
+    p["win"] = tuple(p["win"]); p["branches"] = tuple(p["branches"]); p["lag_sides"] = tuple(p["lag_sides"])
+    return p
+
+
+def _sides(x):
+    """Per-side numbers: fair (from z), Kalshi (mid), ask to buy it."""
+    out = {}
+    for s, nm in ((1, "UP"), (-1, "DOWN")):
+        z = x.get("z"); k = x.get("kmid")
+        ask = (x.get("ya") if s > 0 else (1 - x["yb"] if x.get("yb") is not None else None))
+        out[nm] = dict(s=s, z=None if z is None else z * s, fair=None if z is None else Phi(z * s),
+                       k=None if k is None else (k if s > 0 else 1 - k), ask=ask)
+    return out
+
+
+def gates(x, side, p):
+    """Gate array for buying `side` now: list of (name, status ok/warn/bad/idle, text)."""
+    S = _sides(x)[side]; s = S["s"]; G = []
+    ya, yb = x.get("ya"), x.get("yb"); spr = (ya - yb) if ya is not None and yb is not None else None; ask = S["ask"]
+    if ask is None or spr is None: G.append(("EXECUTION", "bad", "no Kalshi book"))
+    else:
+        bad = spr > p["max_spread"] or not (p["floor"] <= ask <= p["cap"])
+        G.append(("EXECUTION", "bad" if bad else "ok", f"ask {ask * 100:.0f}¢ (limits {p['floor'] * 100:.0f}-{p['cap'] * 100:.0f}¢) · spread {spr * 100:.0f}¢"))
+    age = x.get("age")
+    if age is not None: G.append(("DATA FRESHNESS", "bad" if age > p["max_age"] else "ok", f"{age:.1f}s old"))
+    fl = x.get("flow")                                                    # taker buy share, last 60 s (live only)
+    if fl is not None:
+        against = (1 - fl) if s > 0 else fl
+        G.append(("PRESSURE VETO", "bad" if against >= p["press"] else "ok", f"{fl * 100:.0f}% taker buy · {against * 100:.0f}% against {side}"))
+    tr1, r60 = x.get("tr1"), x.get("r60")
+    if tr1 is not None:
+        against = tr1 == -s and r60 is not None and r60 * s <= -p["regime_r60"]
+        G.append(("REGIME 1H", "bad" if against else "warn" if tr1 == -s else "ok",
+                  f"1h {'bullish' if tr1 > 0 else 'bearish' if tr1 < 0 else 'mixed'}" + (f" · 1h move {r60:+.1f}σ" if r60 is not None else "")))
+    sg = [v for v in (x.get("z"), None if x.get("kmid") is None else x["kmid"] - 0.5, x.get("r5"), x.get("r15"), x.get("tr1"), x.get("tr4")) if v is not None and v != 0]
+    agree = sum(1 for v in sg if (v > 0) == (s > 0))
+    need = min(p["majority"], max(len(sg) - 1, 1))
+    G.append(("MAJORITY SIGNS", "ok" if agree >= need else "bad", f"{agree} of {len(sg)} signs point {side} (needs {need})"))
+    vr = x.get("vr")
+    if vr is not None: G.append(("SIGMA", "warn" if vr > 2.5 else "ok", f"recent volatility {vr:.1f}× normal"))
+    return G
+
+
+def branch(x, side, p, st):
+    """Which branch (if any) fires for `side` right now."""
+    S = _sides(x)[side]; z, k, fair, ask = S["z"], S["k"], S["fair"], S["ask"]
+    if z is None or k is None or ask is None: return None
+    tl = x["tl"]; B = p["branches"]
+    if "TREND" in B and x.get("tr4") == S["s"] and x.get("tr1") == S["s"] and z >= p["trend_z"] and k >= p["trend_k"]: return "TREND"
+    if "SCORER" in B and p["score_w"] * fair + (1 - p["score_w"]) * k >= p["score_t"]: return "SCORER"
+    if "LAG" in B and side in p["lag_sides"] and fair - ask >= p["lag"] and k >= 0.5: return "LAG"
+    if "RETEST" in B and st.get("touch") and st.get("lead_before") == S["s"] and z >= p["retest_z"] and k >= p["retest_k"]: return "RETEST"
+    if "FALLBACK" in B and tl <= p["fb_tl"] and z >= p["fb_z"] and k >= p["fb_k"]: return "FALLBACK"
+    return None
+
+
+def step(x, p, st):
+    """Advance one snapshot. st = per-window state dict (kept by the caller). Returns the decision dict.
+    x: tl, z, kmid, yb, ya, r1, r5, r15, r60, tr1, tr4 (+1/−1/0), optional flow, age, vr."""
+    tl = x["tl"]; z = x.get("z")
+    # retest bookkeeping: remember which side led, and when price came back to the target
+    if z is not None:
+        hist = st.setdefault("zh", []); hist.append((tl, z)); del hist[:-12]
+        if abs(z) >= 1.0: st["lead"] = 1 if z > 0 else -1
+        if abs(z) <= p["retest_touch"] and st.get("lead"): st["touch"] = tl; st["lead_before"] = st["lead"]
+        if st.get("touch") is not None and st["touch"] - tl > 3: st["touch"] = None
+    out = dict(word="STAY OUT", side=None, branch=None, why="", gates=[], blocked=[], called=st.get("call"))
+    c = st.get("call")
+    if c:                                                                 # the first call locks; only a clear flip changes it
+        other = "DOWN" if c["side"] == "UP" else "UP"; O = _sides(x)[other]
+        if O["z"] is not None and O["k"] is not None and O["z"] >= p["flip_z"] and O["k"] >= p["flip_k"] and not c.get("flipped"):
+            c["flipped"] = dict(tl=tl, side=other); out["flip"] = other
+        out.update(word=c["side"], side=c["side"], branch=c["branch"], why=f"called {c['side']} at {c['ask'] * 100:.0f}¢ via {c['branch']} with {c['tl']:.1f} min left"
+                   + (f" · 🚨 {c['flipped']['side']} took over with {c['flipped']['tl']:.1f} min left" if c.get("flipped") else ""))
+        out["gates"] = gates(x, c["side"], p); return out
+    lo, hi = p["win"]
+    cand = []
+    for side in ("UP", "DOWN"):
+        b = branch(x, side, p, st)
+        if b: cand.append((side, b))
+    if not cand:
+        out["why"] = "no branch fired" + ("" if lo <= tl <= hi else f" · calls open from {hi:g} to {lo:g} min left"); return out
+    side, b = max(cand, key=lambda t: _sides(x)[t[0]]["k"] or 0)
+    G = gates(x, side, p); out["gates"] = G; bad = [g for g in G if g[1] == "bad"]
+    if not lo <= tl <= hi:
+        out.update(lean=side, branch=b, why=f"{b} points {side}, but calls open from {hi:g} to {lo:g} min left" if tl > hi else f"{b} points {side}, too late for a new call"); return out
+    if bad:
+        out.update(lean=side, branch=b, blocked=[f"{g[0]}: {g[2]}" for g in bad], why=f"{b} points {side} · blocked by " + ", ".join(g[0] for g in bad)); return out
+    S = _sides(x)[side]
+    st["call"] = dict(side=side, branch=b, tl=tl, ask=S["ask"], k=S["k"], fair=S["fair"])
+    out.update(word=side, side=side, branch=b, why=f"{b}: {side} {S['k'] * 100:.0f}¢ on Kalshi, fair {S['fair'] * 100:.0f}%, {S['z']:+.1f}σ past the target", new=True,
+               called=st["call"])
+    return out
