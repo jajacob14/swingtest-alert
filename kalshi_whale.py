@@ -1764,13 +1764,15 @@ SK_TAG = "§SK§"   # end of a 🚫 line: "§SK§" = in play, "§SK§reason|deta
 # pred_log keeps grading it (daily review re-runs research_lag_c.py).
 LAG_MIN = E("KW_LAG_MIN", 0.10)
 LAG_SIDES = E("KW_LAG_SIDES", "DOWN")
-LAG_REC = " · tested 6 days: DOWN lags +13% to +18%/$"
+LAG_WIN = (E("KW_LAG_TL_LO", 4.0), E("KW_LAG_TL_HI", 8.0))           # 2026-12-14 re-test: DOWN · 4-8 min left · paid 40-70¢
+LAG_PX = (E("KW_LAG_PX_LO", 0.40), E("KW_LAG_PX_HI", 0.70))            # 68% right at 53¢, +25%/$ (9-coin, n 145; older +16% / newer +46%)
+LAG_REC = " · tested 6 days: 68% right at ~53¢, +25%/$"
 
 
 def lag_tag(p, up, px, tl):
     if not CRYPTO or px is None or ("UP" if up else "DOWN") not in LAG_SIDES: return ""
     ps = p if up else 1 - p; disc = ps - px
-    if disc < LAG_MIN or not 0.05 <= px <= 0.95 or tl < 1: return ""
+    if disc < LAG_MIN or not LAG_PX[0] <= px <= LAG_PX[1] or not LAG_WIN[0] <= tl <= LAG_WIN[1]: return ""
     return f" · ⏱ LAG {disc * 100:.0f}¢ cheap (model {ps:.0%} vs ask {cents(px)}{LAG_REC})"
 
 
