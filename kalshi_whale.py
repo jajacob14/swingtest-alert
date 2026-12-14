@@ -1521,12 +1521,12 @@ def arrange(rows):
         elif h.startswith("🚫") and SK_TAG in h:      # 2026-12-04: oilalerts-style 👀 in play / 🙈 skip
             h0, why = h.split(SK_TAG, 1); nm = h0.split(" · ")[0].replace("🚫", "").strip()
             k, dt_, pr = (why.split("|") + ["", ""])[:3]; pr = f" · {pr}" if pr else ""
-            subs = [x for x in b[1:] if "⏰" in x or "🔮" in x]
+            subs = [x for x in b[1:] if "⏰" in x or "🔮" in x or "🎯" in x]
             if k:                                     # 2026-12-09: skipped markets still show their lean + prediction
                 skip.setdefault(k, []).append(f"{nm} {dt_}".strip())
                 sk_rows.append([h0.replace("🚫", "🙈", 1).replace(" · don't buy", f" · skip ({k})", 1) + pr] + subs); continue
             no += [h0.replace("🚫", "👀", 1).replace(" · don't buy", " · no call yet", 1) + pr] + subs
-        elif h.startswith("🚫"): no += [h] + [x for x in b[1:] if "⏰" in x or "🔮" in x]   # 🔮 = where it's heading (2026-12-04)
+        elif h.startswith("🚫"): no += [h] + [x for x in b[1:] if "⏰" in x or "🔮" in x or "🎯" in x]   # 🔮 = where it's heading (2026-12-04)
         else: top += b
     out = top + calls
     if no: out += ([""] if calls else []) + (["👀 In play · no call yet, could still turn into one:"] if any(x.startswith("👀") for x in no) else []) + no
@@ -1619,7 +1619,7 @@ def box_refresh():
                     bx += sn.get("boxes", []); sw = sw or sn.get("sweep", 0)
                     if k_ == 0 and sn: lows_highs = (sn.get("swl"), sn.get("swh")); sn0 = dict(sn, tf=tf)
                 g = float(np.median(np.diff(d1.ts.values))); done = d1[d1.ts + g <= now]
-                out[c] = dict(boxes=bx, sweep=sw, sw=lows_highs, snap=sn0, px=float(done.c.iloc[-1]) if len(done) else None,
+                out[c] = dict(boxes=bx, sweep=sw, sw=lows_highs, snap=sn0, d1=d1, px=float(done.c.iloc[-1]) if len(done) else None,
                               opens=dict(zip(d1.ts.astype(int), d1.o)))
             except Exception as e: _BOX["err"] = f"{c}: {e}"
             time.sleep(0.2)
@@ -1662,6 +1662,49 @@ def box_sub(c, q, up):
         nb = sorted(r["boxes"], key=lambda b: min(abs(b[2] - px), abs(b[3] - px)))[:1]
         if nb: bits.append(f"nearest {nm(nb[0])}")
     return ("📦 " + " · ".join(bits)) if bits else ""
+
+
+# 🎯 close projection (2026-12-14, user: "once a pattern or trend is spotted … identified for the value/position the market
+# will end at the 15 min interval"). research_project.py fits it: expected move to the close (μ, in volatility units) from
+# patterns the research literature reports at these horizons + the chart reads, and a calibrated range. Its numbers live in
+# {DIR}/proj.json; with use_drift false (the patterns didn't beat Kalshi on unseen days) it projects with μ = 0.
+_PROJ = load_json(f"{DIR}/proj.json", {})
+
+
+def projection(c, q, up=None):
+    """dict(px, mid, lo80, hi80, p_up) for the close of q's window, or None."""
+    import trend as T
+    r = _BOX["m"].get(c) if time.time() - _BOX["t"] < (180 if CRYPTO else 900) else None
+    if not r or r.get("d1") is None or not q.get("t1"): return None
+    now = time.time(); t1 = q["t1"]; f = T.proj_feats(r["d1"], now, t1 - 900)
+    if not f: return None
+    px = (spot_now(c, q, now) if CRYPTO else None) or f["px"]; st = box_target(c, q)
+    hc = max((t1 - now) / f["g"], 0.5); sh = f["sv"] * math.sqrt(hc)
+    pj = _PROJ or {}; mu = 0.0; s_ = float(pj.get("sA", 1.0))
+    if pj.get("use_drift") and pj.get("beta"):
+        ch = (_CHART["m"].get(c) or {}) if time.time() - _CHART["t"] < 3600 else {}
+        f["tr4"] = {"bullish": 1.0, "bearish": -1.0}.get((ch.get("4h") or {}).get("trend"), 0.0)
+        f["tr1"] = {"bullish": 1.0, "bearish": -1.0}.get((ch.get("1h") or {}).get("trend"), 0.0)
+        w = 2 * sh * px; bx = r.get("boxes") or []
+        f["boxb"] = float(sum(1 for b in bx if b[1] > 0 and px - w <= b[3] <= px) - sum(1 for b in bx if b[1] < 0 and px <= b[2] <= px + w))
+        f["sweep"] = float(r.get("sweep") or 0); sn = r.get("snap") or {}
+        ls, lr_ = T.tline(sn.get("lows"), now), T.tline(sn.get("highs"), now)
+        f["lsup"] = float(np.sign(ls[1])) if ls else 0.0; f["lres"] = float(np.sign(lr_[1])) if lr_ else 0.0
+        z = [(f.get(k, 0.0) - m_) / (sd or 1) for k, m_, sd in zip(pj["feats"], pj["mean"], pj["std"])]
+        mu = float(pj.get("b0", 0.0) + np.dot(z, pj["beta"])); s_ = float(pj.get("sB", s_))
+    out = dict(px=px, mid=px * math.exp(mu * sh), lo80=px * math.exp((mu - 1.2816 * s_) * sh), hi80=px * math.exp((mu + 1.2816 * s_) * sh))
+    if st: out["p_up"] = float(ncdf((math.log(px / st) / sh + mu) / s_))
+    return out
+
+
+def proj_sub(c, q):
+    """'🎯 close ≈ 87,512 (80%: 87,380–87,640) · ends UP 71% (target 87,450)'."""
+    p = projection(c, q)
+    if not p: return ""
+    st = box_target(c, q)
+    return (f"🎯 close ≈ {sfmt(p['mid'])} (80%: {sfmt(p['lo80'])}–{sfmt(p['hi80'])})"
+            + (f" · ends {'UP' if p['p_up'] >= 0.5 else 'DOWN'} {max(p['p_up'], 1 - p['p_up']):.0%} vs target {sfmt(st)}" if "p_up" in p else "")
+            + ("" if (_PROJ or {}).get("use_drift") else " · from price + volatility (patterns tested: no edge)"))
 
 
 def chart_word(r):
@@ -2133,6 +2176,9 @@ def coin_block(L_, R, c, p, mid, q, ev_, sh):
         try:
             if (bx_ := box_sub(c, q, f["up"] if f else lk["up"] if lk else up)): sub.append(bx_)
         except Exception as e: print("box_sub:", e, flush=True)
+    try:
+        if (pj_ := proj_sub(c, q)): sub.append(pj_)
+    except Exception as e: print("proj_sub:", e, flush=True)
     yb, ya = live_book(tk) or (q["bid"], q["ask"])
     if (pn := pattern_note(L_, c, q, tk)): sub.append(pn)
     if (pb := path5_txt(c, tk, q, f["up"] if f else up)): sub.append(pb)
@@ -3068,6 +3114,9 @@ def board_c(L_, R, preds, b, closed=(), res=None):
                 if txt: rows.append(txt)
                 else: rows.append(f"🚫 {c} · don't buy · {'↑UP' if p >= 0.5 else '↓DOWN'} {arrow(q, p >= 0.5)}" + gated_txt(L_.shown.get(q.get("tk")) or {}, p, mid, q["tl"], c) + skip_why(L_, c, p, mid, q, L_.shown.get(q.get("tk")) or {}))
                 if (pn := pattern_note(L_, c, q, q.get("tk"))): rows.append("   ↳ " + pn)
+                try:
+                    if (pj_ := proj_sub(c, q)): rows.append("   ↳ " + pj_)
+                except Exception as e: print("proj_sub:", e, flush=True)
                 if (pb := path5_txt(c, q.get("tk"), q, ((L_.shown.get(q.get("tk")) or {}).get("first") or {}).get("up", p >= 0.5))): rows.append("   ↳ " + pb)
                 sl = scalp_row(L_, R, c, q, q.get("tk")); rows += scalp_sub(L_, c, q.get("tk"), sl)
                 if sl: swb.append(sl)
