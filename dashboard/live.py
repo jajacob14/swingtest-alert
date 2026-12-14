@@ -758,6 +758,8 @@ def run_engine(c, out, now, comm, age):
         if f1.get("share") is not None and f1.get("n", 0) >= 5: flow = f1["share"]
     x = dict(tl=out.get("tl") or 0, z=out.get("z_fut") if comm else out.get("z"), kmid=out.get("kmid"), yb=kb.get("yb"), ya=kb.get("ya"),
              r1=r.get("r1"), r5=r.get("r5"), r15=r.get("r15"), r60=r.get("r60"), tr1=trn("1h"), tr4=trn("4h"), flow=flow, age=age)
+    bm = BOT["model"].get(c)                                     # the bot's model % (from its pushes) for the tested ⏱ LAG
+    if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE: x["model"] = dict(side=bm["side"], p=bm["p"])
     st = ENG_ST.setdefault(key, {}); o = EN.step(x, EP[GROUP[c]], st)
     if o.get("new"):
         k = o["called"]
@@ -811,6 +813,9 @@ def terminal(c, out, now):
     if side: fired.append("HOLD")
     out["trouble"] = bool(k.get("flipped"))
     why = o.get("why") or ""
+    if not side and P["branches"] == ("LAG",) and P.get("lag_src") == "model":
+        if not topic_on(c): why = "LAG needs the bot's model %: type your ntfy topic above to turn on calls"
+        elif not BOT["model"].get(c) or not m_ok(out, BOT["model"][c]["t"]): why += " · waiting for the bot's model % for this window"
     bc, lk, lg = out.get("bot") or {}, out.get("lock") or {}, out.get("lag") or {}
     if bc.get("kind") in ("CALL", "HOLDING", "LOCK", "FLIPPED") and bc.get("side"): old = dict(side=bc["side"], txt=bc["line"])
     elif bc.get("kind"): old = dict(side=None, txt=bc["line"])
@@ -827,9 +832,10 @@ def terminal(c, out, now):
     ch = out.get("chart") or {}
     up_side = side == "UP" if side else (out.get("kmid") or 0.5) >= 0.5
     ask = k.get("ask") if side else ((ya if up_side else (1 - yb if yb is not None else None)) if ya is not None else None)
-    lo, hi = P["win"]
+    lagonly = P["branches"] == ("LAG",) and P.get("lag_src") == "model"
+    lo, hi = P["lag_win"] if lagonly else P["win"]
     out["eng"] = dict(win=[lo, hi], lean=o.get("lean"), lean_branch=None if side else o.get("branch"), blocked=o.get("blocked") or [],
-                      tested=(ENG_INFO.get(GROUP[c]) or {}).get("tested"), cap=P["cap"], branches=list(P["branches"]))
+                      tested=(ENG_INFO.get(GROUP[c]) or {}).get("tested"), cap=P["lag_cap"] if lagonly else P["cap"], branches=list(P["branches"]))
     out["verdict"] = dict(word=word, side=side, fired=fired, why=why[:260], ask=ask, called_min=int(max(1, min(15, 15 - k["tl"] + 1))) if side else None,
                           branch=k.get("branch"), lean=lean)
     mine = [x for x in ENG_CALLS if x["c"] == c and x["t1"] > now - 43200]
@@ -892,8 +898,9 @@ def story(c, out, now):
         if tl is not None and tl > hi: t += f" · calls open in {tl - hi:.1f} min"
         L.append(dict(k="🧭", t="engine: " + t, tone=""))
     tt = EG.get("tested")
-    if tt: L.append(dict(k="🧪", t=f"engine backtest (newer {tt['days']} days, unseen when tuning): {tt['right'] * 100:.1f}% right at {tt['ask'] * 100:.0f}¢ avg, "
-                          f"{tt['per'] * 100:+.1f}% per $ after fees, {tt['flip'] * 100:.1f}% flipped, {tt['perday']:.0f} calls/day", tone=""))
+    if tt: L.append(dict(k="🧪", t=f"tested {tt['days']} days: {tt['right'] * 100:.0f}% right at {tt['ask'] * 100:.0f}¢ avg, {tt['per'] * 100:+.0f}% per $ after fees"
+                          + (f", {tt['flip'] * 100:.1f}% flipped" if tt.get("flip") is not None else "") + f", ~{tt['perday']:.0f} calls/day (all coins)"
+                          + (f" · {tt['halves']}" if tt.get("halves") else ""), tone=""))
     elif EG: L.append(dict(k="🧪", t="engine settings not backtested for this market group yet", tone=""))
     if px and K:
         d = px - K

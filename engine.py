@@ -23,6 +23,8 @@ DEFAULT = dict(
     trend_z=0.5, trend_k=0.60,
     score_t=0.90, score_w=0.5,          # SCORER: w·fair(z) + (1−w)·Kalshi ≥ score_t
     lag=0.10, lag_sides=("DOWN",),      # LAG: fair − ask ≥ lag (research_lag: only DOWN paid in both halves)
+    lag_src="price",                    # "model": fair = the bot's model % (from its pushes; the tested ⏱ lag); "price": σ distance
+    lag_win=(4.0, 8.0), lag_floor=0.30, lag_cap=0.80,   # model LAG: its own call window (min left) and price range
     retest_touch=0.30, retest_z=1.0, retest_k=0.60,
     fb_tl=5.0, fb_z=2.0, fb_k=0.85,     # FALLBACK late in the window
     flip_z=1.5, flip_k=0.80,
@@ -35,7 +37,7 @@ def load(group="crypto"):
     p = dict(DEFAULT)
     try: p.update((json.load(open(os.path.join(HERE, "engine.json"))).get(group) or {}).get("params") or {})
     except Exception: pass
-    p["win"] = tuple(p["win"]); p["branches"] = tuple(p["branches"]); p["lag_sides"] = tuple(p["lag_sides"])
+    p["win"] = tuple(p["win"]); p["lag_win"] = tuple(p["lag_win"]); p["branches"] = tuple(p["branches"]); p["lag_sides"] = tuple(p["lag_sides"])
     return p
 
 
@@ -78,16 +80,46 @@ def gates(x, side, p):
     return G
 
 
+def model_lag(x, side, p):
+    """The tested ⏱ lag: the bot's model % for `side` minus Kalshi's ask (None if the model isn't on this side or missing)."""
+    m = x.get("model")
+    if not m or m.get("side") != side: return None
+    ask = _sides(x)[side]["ask"]
+    return None if ask is None else m["p"] - ask
+
+
+def lag_gates(x, side, p, G):
+    """The tested lag rule is only: DOWN, ≥10¢ under the model, its window and price range. The other gates are shown as
+    information (they were not part of that test), so only a missing/wide book or stale data blocks it."""
+    S0 = _sides(x)[side]; ya, yb = x.get("ya"), x.get("yb")
+    out = [("EXECUTION", "bad" if ya is None or yb is None or ya - yb > p["max_spread"] else "ok",
+            (f"ask {S0['ask'] * 100:.0f}¢ (lag range {p['lag_floor'] * 100:.0f}-{p['lag_cap'] * 100:.0f}¢)" if S0["ask"] is not None else "no book")
+            + (f" · spread {(ya - yb) * 100:.0f}¢" if ya is not None and yb is not None else ""))]
+    out += [(n, "bad" if n == "DATA FRESHNESS" and st_ == "bad" else ("warn" if st_ == "bad" else st_), t + (" · info only for LAG" if st_ == "bad" and n != "DATA FRESHNESS" else ""))
+            for n, st_, t in G if n != "EXECUTION"]
+    d = model_lag(x, side, p)
+    if d is not None: out.insert(0, ("LAG", "ok" if d >= p["lag"] else "idle", f"{side} {d * 100:+.0f}¢ vs the bot's model {x['model']['p'] * 100:.0f}% (needs {p['lag'] * 100:.0f}¢)"))
+    return out
+
+
+def window(p, b): return p["lag_win"] if b == "LAG" and p.get("lag_src") == "model" else p["win"]
+
+
 def branch(x, side, p, st):
-    """Which branch (if any) fires for `side` right now."""
+    """Which branch (if any) fires for `side` right now. Branches are tried in the order of p["branches"]."""
     S = _sides(x)[side]; z, k, fair, ask = S["z"], S["k"], S["fair"], S["ask"]
-    if z is None or k is None or ask is None: return None
-    tl = x["tl"]; B = p["branches"]
-    if "TREND" in B and x.get("tr4") == S["s"] and x.get("tr1") == S["s"] and z >= p["trend_z"] and k >= p["trend_k"]: return "TREND"
-    if "SCORER" in B and p["score_w"] * fair + (1 - p["score_w"]) * k >= p["score_t"]: return "SCORER"
-    if "LAG" in B and side in p["lag_sides"] and fair - ask >= p["lag"] and k >= 0.5: return "LAG"
-    if "RETEST" in B and st.get("touch") and st.get("lead_before") == S["s"] and z >= p["retest_z"] and k >= p["retest_k"]: return "RETEST"
-    if "FALLBACK" in B and tl <= p["fb_tl"] and z >= p["fb_z"] and k >= p["fb_k"]: return "FALLBACK"
+    tl = x["tl"]
+    for b in p["branches"]:
+        if b == "LAG" and p.get("lag_src") == "model":
+            d = model_lag(x, side, p)
+            if d is not None and side in p["lag_sides"] and d >= p["lag"] and p["lag_floor"] <= ask <= p["lag_cap"]: return "LAG"
+            continue
+        if z is None or k is None or ask is None: continue
+        if b == "TREND" and x.get("tr4") == S["s"] and x.get("tr1") == S["s"] and z >= p["trend_z"] and k >= p["trend_k"]: return "TREND"
+        if b == "SCORER" and p["score_w"] * fair + (1 - p["score_w"]) * k >= p["score_t"]: return "SCORER"
+        if b == "LAG" and side in p["lag_sides"] and fair - ask >= p["lag"] and k >= 0.5: return "LAG"
+        if b == "RETEST" and st.get("touch") and st.get("lead_before") == S["s"] and z >= p["retest_z"] and k >= p["retest_k"]: return "RETEST"
+        if b == "FALLBACK" and tl <= p["fb_tl"] and z >= p["fb_z"] and k >= p["fb_k"]: return "FALLBACK"
     return None
 
 
@@ -109,23 +141,34 @@ def step(x, p, st):
             c["flipped"] = dict(tl=tl, side=other); out["flip"] = other            # flagged only; the call stays
         out.update(word=c["side"], side=c["side"], branch=c["branch"], why=f"called {c['side']} at {c['ask'] * 100:.0f}¢ via {c['branch']} with {c['tl']:.1f} min left"
                    + (f" · final, never switches" if not c.get("flipped") else f" · 🚨 in trouble since {c['flipped']['tl']:.1f} min left (the call stays {c['side']})"))
-        out["gates"] = gates(x, c["side"], p); return out
+        G = gates(x, c["side"], p)
+        out["gates"] = lag_gates(x, c["side"], p, G) if c["branch"] == "LAG" and p.get("lag_src") == "model" else G; return out
     lo, hi = p["win"]
+    if p["branches"] == ("LAG",) and p.get("lag_src") == "model": lo, hi = p["lag_win"]
     cand = []
     for side in ("UP", "DOWN"):
         b = branch(x, side, p, st)
         if b: cand.append((side, b))
     if not cand:
-        if x.get("kmid") is not None: out["gates"] = gates(x, "UP" if x["kmid"] >= 0.5 else "DOWN", p)
+        if p["branches"] == ("LAG",) and p.get("lag_src") == "model":
+            sd = (x.get("model") or {}).get("side") or ("UP" if (x.get("kmid") or 0.5) >= 0.5 else "DOWN")
+            out["gates"] = lag_gates(x, sd, p, gates(x, sd, p))
+        elif x.get("kmid") is not None: out["gates"] = gates(x, "UP" if x["kmid"] >= 0.5 else "DOWN", p)
         out["why"] = "no branch fired" + ("" if lo <= tl <= hi else f" · calls open from {hi:g} to {lo:g} min left"); return out
     side, b = max(cand, key=lambda t: _sides(x)[t[0]]["k"] or 0)
-    G = gates(x, side, p); out["gates"] = G; bad = [g for g in G if g[1] == "bad"]
+    G = gates(x, side, p)
+    if b == "LAG" and p.get("lag_src") == "model": G = lag_gates(x, side, p, G)
+    out["gates"] = G; bad = [g for g in G if g[1] == "bad"]
+    lo, hi = window(p, b)
     if not lo <= tl <= hi:
         out.update(lean=side, branch=b, why=f"{b} points {side}, but calls open from {hi:g} to {lo:g} min left" if tl > hi else f"{b} points {side}, too late for a new call"); return out
     if bad:
         out.update(lean=side, branch=b, blocked=[f"{g[0]}: {g[2]}" for g in bad], why=f"{b} points {side} · blocked by " + ", ".join(g[0] for g in bad)); return out
     S = _sides(x)[side]
     st["call"] = dict(side=side, branch=b, tl=tl, ask=S["ask"], k=S["k"], fair=S["fair"])
-    out.update(word=side, side=side, branch=b, why=f"{b}: {side} {S['k'] * 100:.0f}¢ on Kalshi, fair {S['fair'] * 100:.0f}%, {S['z']:+.1f}σ past the target", new=True,
-               called=st["call"])
+    if b == "LAG" and p.get("lag_src") == "model":
+        why = f"LAG: buy {side} at {S['ask'] * 100:.0f}¢, the bot's model says {x['model']['p'] * 100:.0f}% ({(x['model']['p'] - S['ask']) * 100:.0f}¢ cheap) · Kalshi hasn't caught up"
+    else:
+        why = f"{b}: {side} {S['k'] * 100:.0f}¢ on Kalshi, fair {S['fair'] * 100:.0f}%, {S['z']:+.1f}σ past the target"
+    out.update(word=side, side=side, branch=b, why=why, new=True, called=st["call"])
     return out

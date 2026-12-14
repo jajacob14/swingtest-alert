@@ -29,22 +29,28 @@
    "press": 0.7,
    "max_age": 10.0,
    "branches": [
-    "TREND",
-    "SCORER",
-    "FALLBACK"
-   ]
+    "LAG"
+   ],
+   "lag_src": "model",
+   "lag_win": [
+    4,
+    8
+   ],
+   "lag_floor": 0.4,
+   "lag_cap": 0.7
   },
   "tested": {
-   "days": 40,
-   "calls": 9466,
-   "right": 0.929,
-   "per": -0.008,
-   "flip": 0.016,
-   "perday": 236.7,
-   "ask": 0.927
+   "days": 6,
+   "calls": 145,
+   "right": 0.683,
+   "per": 0.251,
+   "flip": null,
+   "perday": 24,
+   "ask": 0.53,
+   "halves": "older +16.3% (102 calls) \u00b7 newer +46.2% (43 calls)"
   },
   "at": "2026-12-14",
-  "note": "research_engine.py: picked on the older 39 days for the fewest flips, shown on the newer 40 (unseen). LAG and RETEST dropped: they flipped more and lost more."
+  "note": "research_lag_c.py crypto9, bot model % vs the live ask (pred_log): DOWN, \u226510\u00a2 under the model, 4-8 min left, paid 40-70\u00a2. crypto channel: 62 calls, 71% right, +26.4%/$ (both halves). Only 6 days: re-check weekly. The 90%-bar SCORER setting (research_engine.py) was 92.9% right but -0.8%/$ after fees."
  },
  "commodity": {
   "params": {
@@ -76,11 +82,16 @@
    "press": 0.7,
    "max_age": 10.0,
    "branches": [
-    "TREND",
-    "SCORER",
-    "FALLBACK"
-   ]
+    "LAG"
+   ],
+   "lag_src": "model",
+   "lag_win": [
+    4,
+    8
+   ],
+   "lag_floor": 0.4,
+   "lag_cap": 0.7
   },
-  "note": "crypto settings; not backtested on commodities (no Pyth history)"
+  "note": "crypto LAG rule; not backtested on commodities"
  }
 }
