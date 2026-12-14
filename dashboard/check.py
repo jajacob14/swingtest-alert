@@ -7,11 +7,22 @@ import live
 from http.server import ThreadingHTTPServer
 
 live.start()
+FOC = ("BTC", "SOL", "HYPE")
+def focus():
+    while True:
+        for c in FOC: live.FOCUS[c] = time.time()
+        time.sleep(3)
+threading.Thread(target=focus, daemon=True).start()
 srv = ThreadingHTTPServer(("127.0.0.1", 8090), live.Handler); threading.Thread(target=srv.serve_forever, daemon=True).start()
 time.sleep(int(os.getenv("CHECK_SECS", 75)))
 page = urllib.request.urlopen("http://127.0.0.1:8090/").read()
-print("page bytes", len(page), "| bot topic set:", bool(live.TOPICS))
+print("page bytes", len(page), "| bot topic set:", bool(live.BOT["topic"]), "| ntfy ok", live.BOT["ok"], live.BOT["err"])
 for c in live.COINS:
+    if c not in FOC:
+        x = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/state?coin=BTC").read())["tabs"]
+        x = next(t for t in x if t["coin"] == c)
+        print(f"\n== tab {c}: px {x.get('px')} strike {x.get('strike')} dist {x.get('dist')} pct {x.get('dist_pct')} z {x.get('z')} kmid {x.get('kmid')} bot {(x.get('bot') or {}).get('kind')}")
+        continue
     s = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/state?coin={c}").read())
     cd = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/candles?coin={c}").read())
     b = s.get("book") or {}; kb = s.get("kbook") or {}

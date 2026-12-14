@@ -10,14 +10,20 @@
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 16px;min-height:49px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
 header h1{font-size:14px;margin:0 10px 0 0;letter-spacing:.04em;color:var(--dim);font-weight:600}
-.tab{padding:5px 10px;border:1px solid var(--line);border-radius:6px;cursor:pointer;font-family:var(--mono);font-size:12px;background:var(--panel)}
-.tab.on{border-color:var(--accent);color:#fff}
-.tab small{color:var(--dim);margin-left:4px}
-#clock{margin-left:auto;font-family:var(--mono);font-size:20px;font-weight:700}
-#status{font-size:11px;color:var(--dim);width:100%}
-main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr);gap:10px;padding:10px 16px 30px}
+.tabs{display:flex;gap:8px;overflow-x:auto;padding:8px 16px;border-bottom:1px solid var(--line);position:sticky;top:49px;background:var(--bg);z-index:4;scrollbar-width:thin}
+.tab{flex:0 0 auto;min-width:128px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;cursor:pointer;background:var(--panel);font-family:var(--mono);font-size:12px;line-height:1.35}
+.tab.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.tab .n{display:flex;justify-content:space-between;gap:6px;font-weight:700;font-size:13px}
+.tab .d{font-weight:700}.tab .m{color:var(--dim);font-size:11px}
+.headline{font-family:var(--mono);font-size:18px;font-weight:700;margin:2px 0 8px}
+input.topic{background:#0b0e13;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:6px 8px;font-family:var(--mono);width:100%;max-width:260px}
+button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:6px 10px;font-weight:600;cursor:pointer}
+button.link{background:none;color:var(--dim);padding:0;text-decoration:underline;font-weight:400}
+#clock{font-family:var(--mono);font-size:20px;font-weight:700}
+#status{font-size:11px;color:var(--dim)}
+main{display:grid;grid-auto-flow:dense;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr);gap:10px;padding:10px 16px 30px}
 @media (max-width:1200px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media (max-width:760px){main{grid-template-columns:minmax(0,1fr)}}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
@@ -50,13 +56,14 @@ td{padding:1px 4px}td.q{text-align:right}
 <body>
 <header>
   <h1>KALSHI 15M · LIVE</h1>
-  <div id="tabs" style="display:flex;gap:6px;flex-wrap:wrap"></div>
-  <div id="clock">--:--</div>
-  <div id="status">connecting…</div>
+  <span class="dim" style="font-size:11px">closes in</span><div id="clock" style="margin-left:0">--:--</div>
+  <div id="status" style="margin-left:auto;width:auto">connecting…</div>
 </header>
+<nav class="tabs" id="tabs"></nav>
 <main>
   <section class="card">
     <h2><span>Verdict now</span><span id="tk" class="mono"></span></h2>
+    <div class="headline" id="headline">–</div>
     <div class="row"><span>Spot (Coinbase)</span><b id="px">–</b></div>
     <div class="row"><span>Target</span><b id="strike">–</b></div>
     <div class="row"><span>Distance</span><b id="dist">–</b></div>
@@ -113,7 +120,7 @@ td{padding:1px 4px}td.q{text-align:right}
   </section>
 
   <section class="card">
-    <h2><span>Big trades ≥ $10K (15 min)</span></h2>
+    <h2><span id="bigh">Big trades (15 min)</span></h2>
     <div class="feed" id="big"></div>
   </section>
 
@@ -130,7 +137,7 @@ td{padding:1px 4px}td.q{text-align:right}
 </main>
 <script>
 const $ = id => document.getElementById(id);
-const COINS = ["BTC","ETH","SOL","XRP","DOGE"];
+const COINS = ["BTC","ETH","SOL","XRP","DOGE","BNB","HYPE","ZEC","NEAR"];
 let coin = (location.hash.slice(1) || "BTC").toUpperCase(); if (!COINS.includes(coin)) coin = "BTC";
 let S = null, lastOk = 0, hist = {}, curTk = {};
 const dp = p => p >= 1000 ? 0 : p >= 10 ? 2 : p >= 1 ? 4 : 5;
@@ -142,14 +149,23 @@ const ud = p => p == null ? "" : p >= 0.5 ? "up" : "down";
 const ago = t => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? s.toFixed(0) + "s" : (s / 60).toFixed(0) + "m"; };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
+const BOTICON = {CALL: "⭐", HOLDING: "🔒", LOCK: "🔐", FLIPPED: "🚨"};
+function updown(x, big) {
+  if (x.dist == null) return `<span class="dim">waiting…</span>`;
+  const u = x.dist >= 0, cls = u ? "up" : "down", a = u ? "▲" : "▼";
+  return `<span class="${cls}">${a} ${u ? "+" : "−"}${fmt(Math.abs(x.dist), x.px)} (${u ? "+" : "−"}${Math.abs(x.dist_pct).toFixed(big ? 3 : 2)}%)</span>`;
+}
 function tabs() {
-  $("tabs").innerHTML = COINS.map(c => {
-    const x = (S && S.coins && S.coins[c]) || {}; const z = x.z;
-    const zt = z == null ? "" : `<small class="${z > 0 ? "up" : "down"}">${z > 0 ? "▲" : "▼"}${Math.abs(z).toFixed(1)}σ</small>`;
-    const b = x.bot && ["CALL","HOLDING","LOCK","FLIPPED"].includes(x.bot) ? `<small class="warn">${x.bot === "LOCK" ? "🔐" : x.bot === "FLIPPED" ? "🚨" : "⭐"}</small>` : "";
-    return `<span class="tab ${c === coin ? "on" : ""}" data-c="${c}">${c}${zt}${b}</span>`;
+  const T = (S && S.tabs) || COINS.map(c => ({coin: c}));
+  $("tabs").innerHTML = T.map(x => {
+    const b = x.bot && BOTICON[x.bot.kind] ? `${BOTICON[x.bot.kind]}${x.bot.side === "UP" ? "↑" : x.bot.side === "DOWN" ? "↓" : ""}` : "";
+    const lk = x.lock && x.lock.met ? "🔐" : "";
+    return `<div class="tab ${x.coin === coin ? "on" : ""}" data-c="${x.coin}">
+      <div class="n"><span>${x.coin} ${b}${lk}</span><span class="m">${x.px != null ? fmt(x.px) : ""}</span></div>
+      <div class="d">${updown(x)}</div>
+      <div class="m">${x.z != null ? (x.z >= 0 ? "+" : "") + x.z.toFixed(1) + "σ" : ""}${x.kmid != null ? " · Kalshi UP " + cents(x.kmid) : ""}</div></div>`;
   }).join("");
-  document.querySelectorAll(".tab").forEach(el => el.onclick = () => { coin = el.dataset.c; location.hash = coin; candles(true); poll(); tabs(); });
+  document.querySelectorAll(".tab").forEach(el => el.onclick = () => { if (el.dataset.c === coin) return; coin = el.dataset.c; location.hash = coin; S = null; candles(true); poll(); tabs(); });
 }
 
 // charts
@@ -187,6 +203,7 @@ function drawLines(s) {
 
 function render(s) {
   $("tk").textContent = s.tk || "";
+  $("headline").innerHTML = `${coin} ${updown(s, true)} <span class="dim" style="font-size:12px">${s.dist == null ? "" : s.dist >= 0 ? "above the target" : "below the target"}</span>`;
   $("px").textContent = fmt(s.px); $("strike").textContent = fmt(s.strike, s.px);
   if (s.dist != null) { $("dist").innerHTML = `<span class="${s.dist >= 0 ? "up" : "down"}">${s.dist >= 0 ? "+" : ""}${fmt(s.dist, s.px)}</span>` + (s.sigma_usd ? ` <span class="dim">(1σ ≈ ${fmt(s.sigma_usd, s.px)})</span>` : ""); }
   $("z").innerHTML = s.z == null ? "–" : `<span class="${s.z > 0 ? "up" : "down"}">${s.z > 0 ? "+" : ""}${s.z.toFixed(2)}σ</span>`;
@@ -205,10 +222,11 @@ function render(s) {
       + p(k.z, `|z| ${s.lock.z.toFixed(2)} ≥ 2.5`) + p(k.time, `3–8 min left (${s.tl.toFixed(1)})`) + p(k.price, `${s.lock.side} ask ${cents(s.lock.ask)} in 80–97¢`);
   } else $("lock").innerHTML = `<span class="dim">waiting for price and Kalshi book</span>`;
   // bot
-  if (!s.bot_on) $("bot").innerHTML = `<span class="dim">Bot calls aren't connected. Restart with <span class="mono">NTFY_TOPICS=&lt;your crypto topic&gt;</span> to compare them here.</span>`;
+  if (!s.bot_on) { if (!$("topicIn")) $("bot").innerHTML = `<div class="dim" style="margin-bottom:6px">To compare with the bot's real calls, type your crypto ntfy topic (the one your phone subscribes to). It's saved on the computer running the dashboard only.</div>
+      <input class="topic" id="topicIn" placeholder="ntfy topic" autocomplete="off"> <button onclick="saveTopic()">Connect</button>`; }
   else if (!s.bot) $("bot").innerHTML = `<span class="dim">No call from the bot for ${coin} in this window yet.</span>`;
   else $("bot").innerHTML = `<div class="verdict ${s.bot.side === "UP" ? "up" : s.bot.side === "DOWN" ? "down" : ""}" style="font-size:16px">${esc(s.bot.kind)} ${esc(s.bot.side || "")}</div><div class="mono dim" style="font-size:11px">${esc(s.bot.line)} · ${ago(s.bot.t)} ago</div>`;
-  $("botst").textContent = s.bot_on ? (s.bot_ok ? "ntfy connected" : "ntfy reconnecting…") : "";
+  $("botst").innerHTML = s.bot_on ? (s.bot_ok ? "ntfy connected" : "ntfy reconnecting…") + ` · <button class="link" onclick="saveTopic('')">change</button>` : "";
   const c = s.consistency;
   $("cons").innerHTML = !c ? "" : c.warn.length ? `<div class="alert">⚠ Live data now disagrees with the ${esc(c.side)} call:<br>• ${c.warn.map(esc).join("<br>• ")}</div>`
     : `<div class="agree">✓ Live data still backs ${esc(c.side)}: price+vol ${pct(c.p_side)}${c.k_side != null ? ", Kalshi " + cents(c.k_side) : ""}${c.flow_side != null ? ", last-minute buyers " + pct(c.flow_side) : ""}</div>`;
@@ -245,6 +263,7 @@ function render(s) {
   const kr = s.kraken || {};
   $("krpx").innerHTML = kr.px == null ? "–" : `${fmt(kr.px, s.px)} <span class="dim">(${s.px ? (kr.px - s.px >= 0 ? "+" : "") + fmt(kr.px - s.px, s.px) : ""})</span>`;
   $("krf").innerHTML = kr.share == null ? "–" : `<span class="${ud(kr.share)}">${pct(kr.share)} bought</span> <span class="dim">${usd(kr.buy_usd)} / ${usd(kr.sell_usd)}</span>`;
+  $("bigh").textContent = `Big trades ≥ ${usd(s.big_min)} (15 min)`;
   $("big").innerHTML = (s.big || []).map(x => `<div class="mono"><span class="${x.side === "BUY" ? "up" : "down"}">${x.side}</span> ${usd(x.usd)} @ ${fmt(x.px, s.px)} <span class="dim">${ago(x.t)} ago</span></div>`).join("") || `<div class="dim">none in the last 15 min</div>`;
   // trend + levels
   const T = s.chart || {}, tw = r => !r ? "–" : `<span class="${r.trend === "bullish" ? "up" : r.trend === "bearish" ? "down" : "dim"}">${r.trend === "bullish" ? "▲ bullish" : r.trend === "bearish" ? "▼ bearish" : "↔ mixed"}</span>`;
@@ -268,6 +287,13 @@ function render(s) {
   $("status").innerHTML = `updated ${new Date().toLocaleTimeString()} · read-only, public data` + (errs.length ? ` · <span class="warn">${esc(errs.join(" · "))}</span>` : "");
 }
 
+async function saveTopic(t) {
+  const v = t === undefined ? ($("topicIn") || {}).value : t;
+  try { const r = await fetch("/api/topic", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({topic: v || ""})});
+        const j = await r.json(); if (!j.ok) alert(j.error || "couldn't save"); } catch (e) {}
+  $("bot").innerHTML = ""; poll();
+}
+
 function clock() {
   if (!S || !S.t1) return;
   const l = Math.max(0, S.t1 - Date.now() / 1000), m = Math.floor(l / 60), s = Math.floor(l % 60);
@@ -278,6 +304,7 @@ async function poll() {
   try {
     const r = await fetch(`/api/state?coin=${coin}`); const s = await r.json();
     if (s.coin === coin) { S = s; render(s); tabs(); lastOk = Date.now(); }
+    else if (s.error) $("status").innerHTML = `<span class="warn">${esc(s.error)}</span>`;
   } catch (e) { if (Date.now() - lastOk > 5000) $("status").innerHTML = `<span class="warn">can't reach the dashboard server — is live.py still running?</span>`; }
 }
 tabs(); candles(true); poll();
