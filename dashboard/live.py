@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-14 · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-14.2 · compact call card · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
