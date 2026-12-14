@@ -542,7 +542,8 @@ function render(s) {
     const rd = x.tk ? x.tk.split("-").slice(1).join("-") : fmtT(x.t1);
     const tp = x.peak != null && x.peak >= .9;
     const res = x.result === "WIN" ? `<span class="pill w">WIN${tp ? " TP90" : ""}</span>` : x.result === "LOSS" ? `<span class="pill l">LOSS${tp ? " · TP90 HIT" : ""}</span>` : `<span class="pill o">${x.t1 > Date.now() / 1000 ? "OPEN" : "SETTLING"}</span>`;
-    return `<tr><td>${esc(rd)}</td><td class="${cls(x.side)}">${x.side === "UP" ? "▲ UP" : "▼ DOWN"}</td><td>${esc(x.branch)}</td><td>${c0(x.ask)}</td><td>${x.peak != null ? (x.peak * 100).toFixed(1) + "¢" : "—"}</td><td>${x.minute}</td><td>${res}</td></tr>`;
+    const prf = x.went ? `<div class="dim" style="font-size:10px">went ${esc(x.went)}${x.settle != null && x.target != null ? ` · settled ${fmt(x.settle)} vs ${fmt(x.target)}` : ""}${x.regraded ? ` · corrected (${esc(x.regraded)})` : ""}</div>` : "";
+    return `<tr><td>${esc(rd)}</td><td class="${cls(x.side)}">${x.side === "UP" ? "▲ UP" : "▼ DOWN"}</td><td>${esc(x.branch)}</td><td>${c0(x.ask)}</td><td>${x.peak != null ? (x.peak * 100).toFixed(1) + "¢" : "—"}</td><td>${x.minute}</td><td>${res}${prf}</td></tr>`;
   }).join("") || `<tr><td colspan="7" class="dim">${logSrc === "E" ? "no engine calls for " + coin + " yet: they are logged on this computer from when the dashboard is running" : s.bot_on ? "no calls in the last 12 h for " + coin : "connect the " + (group === "crypto" ? "crypto" : "commodity") + " ntfy topic (top of the page) to load the bot's calls"}</td></tr>`;
   const Tr = s.chart || {}, tw = r => !r ? "—" : `<span class="${r.trend === "bullish" ? "up" : r.trend === "bearish" ? "dn" : "dim"}">${r.trend === "bullish" ? "▲ bullish" : r.trend === "bearish" ? "▼ bearish" : "↔ mixed"}</span>`;
   $("trend").innerHTML = `<div class="rowkv"><span>4h</span><b>${tw(Tr["4h"])}</b></div><div class="dim" style="font-size:11px">${esc((Tr["4h"] || {}).txt || "")}</div>

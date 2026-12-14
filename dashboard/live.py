@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-14.3 · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-14.4 · grading fix · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
@@ -277,6 +277,7 @@ def k_settled(c):
     ms = get(f"{KALSHI}/markets", series_ticker=SERIES[c], status="settled", limit=24).get("markets") or []
     out = []
     for x in ms:
+        if x.get("result") not in ("yes", "no"): continue      # just closed, not determined yet: never read as DOWN (2026-12-14 fix)
         try: ev_ = float(x.get("expiration_value")) if x.get("expiration_value") not in (None, "") else None
         except ValueError: ev_ = None
         out.append(dict(t1=ts_of(x["close_time"]), tk=x["ticker"], strike=float(x["floor_strike"]) if x.get("floor_strike") is not None else None,
@@ -738,10 +739,18 @@ def state(c):
 
 
 def eng_grade(c):
-    st = {r["t1"]: r["up"] for r in S[c].get("settled") or []}; ch = False
+    """Grade engine calls from Kalshi's final yes/no only. Re-checks every call still in Kalshi's list (last ~6 h), so a
+    grade written by the old code before Kalshi had decided gets corrected, and stores the proof (settle price vs target)."""
+    st = {int(r["t1"]): r for r in S[c].get("settled") or []}; ch = False
     for x in ENG_CALLS:
-        if x["c"] == c and x.get("result") is None and x["t1"] in st:
-            x["result"] = "WIN" if st[x["t1"]] == (x["side"] == "UP") else "LOSS"; ch = True
+        r = st.get(int(x["t1"])) if x["c"] == c else None
+        if not r: continue
+        res = "WIN" if r["up"] == (x["side"] == "UP") else "LOSS"
+        if x.get("result") != res:
+            if x.get("result"): x["regraded"] = f"was {x['result']}"
+            x["result"] = res; ch = True
+        if x.get("settle") is None and r.get("close") is not None:
+            x["settle"], x["target"], x["went"] = r["close"], r.get("strike"), "UP" if r["up"] else "DOWN"; ch = True
     if ch: eng_save()
 
 
