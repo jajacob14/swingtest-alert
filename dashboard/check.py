@@ -1,13 +1,13 @@
 """CI smoke test for the live dashboard: run the collectors ~60 s against the real public feeds, then print what the page
 would show. Run by the kcrypto-research workflow (script=dashboard/check.py). Prints no topic names."""
 import json, os, sys, threading, time, urllib.request
-if os.getenv("KC_NTFY_TOPIC") and not os.getenv("NTFY_TOPICS"): os.environ["NTFY_TOPICS"] = os.environ["KC_NTFY_TOPIC"]
+if not os.getenv("NTFY_TOPICS"): os.environ["NTFY_TOPICS"] = (os.getenv("KC_NTFY_TOPIC") or "") + "," + (os.getenv("KW_NTFY_TOPIC") or "")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import live
 from http.server import ThreadingHTTPServer
 
 live.start()
-FOC = ("BTC", "SOL", "HYPE")
+FOC = ("BTC", "SOL", "GOLD", "WTI", "NATGAS")
 def focus():
     while True:
         for c in FOC: live.FOCUS[c] = time.time()
@@ -16,10 +16,10 @@ threading.Thread(target=focus, daemon=True).start()
 srv = ThreadingHTTPServer(("127.0.0.1", 8090), live.Handler); threading.Thread(target=srv.serve_forever, daemon=True).start()
 time.sleep(int(os.getenv("CHECK_SECS", 75)))
 page = urllib.request.urlopen("http://127.0.0.1:8090/").read()
-print("page bytes", len(page), "| bot topic set:", bool(live.BOT["topic"]), "| ntfy ok", live.BOT["ok"], live.BOT["err"])
-for c in live.COINS:
+print("page bytes", len(page), "| topics set:", sorted(live.BOT["topics"]), "| ntfy ok", live.BOT["ok"], live.BOT["err"])
+for c in live.MARKETS:
     if c not in FOC:
-        x = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/state?coin=BTC").read())["tabs"]
+        x = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/state?coin={'BTC' if live.GROUP[c] == 'crypto' else 'GOLD'}").read())["tabs"]
         x = next(t for t in x if t["coin"] == c)
         print(f"\n== tab {c}: px {x.get('px')} strike {x.get('strike')} dist {x.get('dist')} pct {x.get('dist_pct')} z {x.get('z')} kmid {x.get('kmid')} bot {(x.get('bot') or {}).get('kind')}")
         continue
@@ -41,9 +41,9 @@ for c in live.COINS:
     print("   verdict", s.get("verdict"), "| minute", s.get("minute") and round(s["minute"], 2), "tape", len(s.get("tape") or []), "hi/lo", s.get("sess_hi"), s.get("sess_lo"), "atr14", s.get("atr14"), "ret", s.get("ret"))
     print("   gates", [(g["name"], g["st"], g["txt"][:70]) for g in s.get("gates") or []])
     print("   events", [e["text"][:60] for e in s.get("events") or []], "| record", s.get("record"), s.get("record_all"))
+    print("   story", [x["k"] + " " + x["t"][:150] for x in s.get("story") or []])
+    print("   comm", {k: s.get(k) for k in ("group", "closed", "px_src", "px_est", "est_age", "basis", "z_fut", "p_fair", "paxg", "whale_min")}, "| kflow", s.get("kflow"), "| kwhales", (s.get("kwhales") or [])[:3], "| settled", len(s.get("settled") or []))
     print("   calls", [(x.get("tk"), x["side"], x["branch"], x.get("ask"), x.get("peak"), x["minute"], x.get("result")) for x in (s.get("calls") or [])[:8]])
-    if c == "BTC":
-        os.makedirs("/tmp/dash", exist_ok=True); json.dump(dict(state=s, candles=cd), open("/tmp/dash/btc.json", "w"))
-        print("STATEJSON " + json.dumps(dict(state=s, candles=cd[-90:]), default=float))
+    if c in ("BTC", "GOLD"): print(f"STATEJSON{c} " + json.dumps(dict(state=s, candles=cd[-90:]), default=float))
 print("\nfeed", len(s.get("feed") or []), "pushes seen; last titles:", [x["title"][:60] for x in (s.get("feed") or [])[:3]])
 print("DASHCHECK OK")

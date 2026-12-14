@@ -29,6 +29,16 @@ BIG = {"BTC": 10000, "ETH": 10000, "SOL": 5000, "BNB": 5000, "XRP": 5000, "DOGE"
 COINS = {c: dict(cb=f"{c}-USD", kr=KR.get(c, f"{c}USD"), k=f"KX{c}15M", big=float(os.getenv("BIG_USD") or BIG[c]))
          for c in ("BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR")}
 FIVE = ("BTC", "ETH", "SOL", "XRP", "DOGE")                              # the 5-coin bot; the other 4 come from crypto9
+# Commodities: Kalshi settles each 15-min window on Pyth's 1-min close (strike = Pyth's close at the window start). Pyth's own
+# price API needs a key, so live price here = Kalshi-implied (strike + Kalshi's UP price + volatility), checked against Yahoo
+# futures (≈10 min delayed, shifted to Pyth's level with the basis seen at recent settlements) and, for gold, PAXG (24/7 token).
+COMMS = ("GOLD", "SILVER", "WTI", "BRENT", "COPPER", "NATGAS", "PALLADIUM", "PLATINUM")    # Kalshi's on-screen order
+UNIT = {"GOLD": "oz", "SILVER": "oz", "PLATINUM": "oz", "PALLADIUM": "oz", "WTI": "bbl", "BRENT": "bbl", "NATGAS": "MMBtu", "COPPER": "lb"}
+CWHALE, CWHALE_ALERT = 500.0, 2000.0                                     # the commodity bot's whale sizes (merged Kalshi orders)
+MARKETS = list(COINS) + list(COMMS)
+GROUP = {**{c: "crypto" for c in COINS}, **{c: "commodity" for c in COMMS}}
+SERIES = {c: f"KX{c}15M" for c in MARKETS}
+YH = requests.Session(); YH.headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 LOCK_Z, LOCK_LO, LOCK_HI, LOCK_TL = 2.5, 0.80, 0.97, (3.0, 8.0)        # same as kalshi_whale.py
 LAG_MIN = float(os.getenv("LAG_MIN", 0.10))                             # ⏱ lag: a side priced this far under its fair value
 LAG_AGE = 240                                                           # use the bot's model % for up to 4 min after its push
@@ -39,16 +49,17 @@ LAG_NOTE = "tested 6 days: DOWN lags won 60-64% at 51-52¢, +13% to +18%/$ (both
 def _proj(d):
     try: return json.load(open(os.path.join(ROOT, d, "proj.json")))
     except Exception: return {}
-PROJ = {"kcrypto": _proj("kcrypto"), "kcrypto9": _proj("kcrypto9")}
+PROJ = {"kcrypto": _proj("kcrypto"), "kcrypto9": _proj("kcrypto9"), "kwhale": _proj("kwhale")}
 S = {c: dict(px=None, px_t=0, ticks=deque(maxlen=1200), book=None, walls={}, pulls=deque(maxlen=60), trades=deque(maxlen=20000), seen=set(),
-             kr=deque(maxlen=3000), kr_last=None, mk=None, kbook=None, kh=deque(maxlen=600), lag0=None, ktr=deque(maxlen=600), candles=None, chart=None, boxes=None, err="")
-     for c in COINS}
-BOT = dict(feed=deque(maxlen=80), last={}, model={}, ok=False, err="", topic=None, gen=0, seen=set(), last_id=None)
-CALLS = {c: [] for c in ("BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR")}   # the bot's calls (from ntfy) + results
+             kr=deque(maxlen=3000), kr_last=None, mk=None, kbook=None, kh=deque(maxlen=600), lag0=None, ktr=deque(maxlen=600), candles=None, chart=None, boxes=None, err="",
+             fut=None, fut_px=None, fut_t=0, basis=None, settled=[], bt=None, bt_t=0, paxg=deque(maxlen=2000), closed=False)
+     for c in MARKETS}
+BOT = dict(feed=deque(maxlen=120), last={}, model={}, ok=False, err="", topics={}, gen=0, seen=set(), last_id=None)
+CALLS = {c: [] for c in MARKETS}                                          # the bot's calls (from ntfy) + results
 EVENTS = {}                                                               # (coin, ticker) -> this round's log
 FOCUS = {}                                                                # coin -> last time a page showed it (fast refresh)
 H = requests.Session(); H.headers["User-Agent"] = "kalshi-live-dashboard/1.1"
-TOPIC_FILE = os.path.join(HERE, "ntfy_topic.txt")
+TOPIC_FILE = {"crypto": os.path.join(HERE, "ntfy_topic.txt"), "commodity": os.path.join(HERE, "ntfy_topic_commodity.txt")}
 
 
 def ts_of(s):
@@ -180,6 +191,9 @@ def cb_candles(c):
             cd = T.indicators(cd); i = int(np.searchsorted(cd.te.values, now, side="right") - 1) if len(cd) else -1
             if i >= 50: x = cd.iloc[i]; r[tf] = dict(trend=x.trend, txt=T.text(x, tf), pat=x.pat, rsi=float(x.rsi))
         s["chart"] = r
+    if focused(c) and (s["bt"] is None or now - s["bt_t"] > 1800):           # 📊 3 days of 1-min candles for the live backtest
+        d3 = T.coinbase_candles(COINS[c]["cb"], now - 3 * 86400, now, 60)
+        if len(d3) > 1000: s["bt"] = backtest_table(d3); s["bt_t"] = now
     if focused(c) and len(d) > 120:                                           # 📦 boxes + swing levels
         sn = T.boxes(d, "1m", n_sw=10, snaps=[now]).get(now) or {}
         s5 = T.boxes(T.resample(d, 300), "5m", n_sw=4, snaps=[now]).get(now) or {}
@@ -204,9 +218,12 @@ def kr_trades(c):
 def k_market(c):
     s = S[c]; m = s["mk"]
     if m and m["t1"] - time.time() > 2 and time.time() - m["t"] < 120: return
-    ms = get(f"{KALSHI}/markets", series_ticker=COINS[c]["k"], status="open", limit=5).get("markets") or []
+    ms = get(f"{KALSHI}/markets", series_ticker=SERIES[c], status="open", limit=5).get("markets") or []
     ms = [x for x in ms if x.get("floor_strike") is not None and ts_of(x["close_time"]) > time.time() + 1]
-    if not ms: return
+    s["closed"] = not ms
+    if not ms:
+        if m and m["t1"] < time.time(): s["mk"] = None; s["kbook"] = None      # no open window: daily break / weekend / halt
+        return
     x = min(ms, key=lambda x: x["close_time"])
     if not m or m["tk"] != x["ticker"]: s["ktr"].clear(); s["kbook"] = None
     t1 = ts_of(x["close_time"]); s["mk"] = dict(tk=x["ticker"], strike=float(x["floor_strike"]), t1=t1, t0=t1 - 900, t=time.time())
@@ -235,9 +252,91 @@ def k_trades(c):
         s["ktr"].append((ts_of(x.get("created_time")), x.get("taker_side"), q * (yp if x.get("taker_side") == "yes" else 1 - yp), x.get("trade_id"), yp))
 
 
+def k_settled(c):
+    """Last 24 settled windows: result and the settlement price (for commodities: Pyth's close, used for the futures basis)."""
+    ms = get(f"{KALSHI}/markets", series_ticker=SERIES[c], status="settled", limit=24).get("markets") or []
+    out = []
+    for x in ms:
+        try: ev_ = float(x.get("expiration_value")) if x.get("expiration_value") not in (None, "") else None
+        except ValueError: ev_ = None
+        out.append(dict(t1=ts_of(x["close_time"]), tk=x["ticker"], strike=float(x["floor_strike"]) if x.get("floor_strike") is not None else None,
+                        close=ev_, up=x.get("result") == "yes"))
+    S[c]["settled"] = sorted(out, key=lambda r: r["t1"])
+
+
+# ---------------- commodities: Yahoo futures (trend, levels, backtest; ≈10 min delayed) + PAXG ----------------
+def yahoo(sym, interval, rng):
+    r = YH.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}", params=dict(interval=interval, range=rng, includePrePost="true"), timeout=12)
+    r.raise_for_status(); j = r.json()["chart"]["result"][0]; q = j["indicators"]["quote"][0]
+    import pandas as pd
+    d = pd.DataFrame(dict(ts=j.get("timestamp") or [], o=q.get("open") or [], h=q.get("high") or [], l=q.get("low") or [], c=q.get("close") or [], v=q.get("volume") or []))
+    return d.dropna(subset=["o", "h", "l", "c"]).astype(float).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
+
+
+def yf_bars(c):
+    s = S[c]; now = time.time(); sym = T.YF[c]
+    d = yahoo(sym, "1m", "1d")
+    if len(d): s["fut"], s["fut_px"], s["fut_t"] = d, float(d.c.iloc[-1]), float(d.ts.iloc[-1]) + 60
+    st = [r for r in s["settled"] if r["close"]]
+    if len(d) and st:                                   # basis: futures 1-min close − Pyth settlement at the same minute
+        cm = dict(zip(d.ts.astype(int), d.c)); b = [cm[int(r["t1"]) - 60] - r["close"] for r in st[-8:] if int(r["t1"]) - 60 in cm]
+        if b: s["basis"] = float(np.median(b))
+    if s["chart"] is None or now - s["chart"]["t"] > 600:                     # 📈 4h / 1h trend (CME 4h blocks) from futures hourlies
+        h = yahoo(sym, "60m", "120d"); r = {"t": now}
+        for tf, cd in (("4h", T.to_4h(h, False)), ("1h", T.to_1h(h))):
+            if not len(cd): continue
+            cd = T.indicators(cd); i = int(np.searchsorted(cd.te.values, now, side="right") - 1)
+            if i >= 50: x = cd.iloc[i]; r[tf] = dict(trend=x.trend, txt=T.text(x, tf), pat=x.pat, rsi=float(x.rsi))
+        s["chart"] = r
+    if focused(c) and (s["bt"] is None or now - s["bt_t"] > 1800):           # 📊 5 days of 1-min futures for the live backtest + boxes
+        d5 = yahoo(sym, "1m", "5d")
+        if len(d5) > 500: s["bt"] = backtest_table(d5); s["bt_t"] = now; s["candles"] = d5
+    if s["candles"] is not None and len(d): s["candles"] = (s["candles"].pipe(lambda x: x[x.ts < d.ts.iloc[0]]).pipe(lambda x: __import__("pandas").concat([x, d]))).tail(8000).reset_index(drop=True)
+    elif len(d): s["candles"] = d
+    dd = s["candles"]
+    if focused(c) and dd is not None and len(dd) > 200:                       # 📦 boxes + swing levels on 5m / 15m (like the bot)
+        d5m = T.resample(dd.tail(2000), 300)
+        sn = T.boxes(d5m, "5m", n_sw=6, snaps=[now]).get(now) or {}; s15 = T.boxes(T.resample(dd.tail(4000), 900), "15m", n_sw=3, snaps=[now]).get(now) or {}
+        s["boxes"] = dict(boxes=(sn.get("boxes") or []) + (s15.get("boxes") or []), sweep=sn.get("sweep") or s15.get("sweep") or 0,
+                          swl=sn.get("swl"), swh=sn.get("swh"), snap=sn)
+
+
+def paxg(c):                                             # gold only: PAXG (gold token, trades 24/7, live)
+    j = get(f"{CB}/products/PAXG-USD/ticker"); S[c]["paxg"].append((time.time(), float(j["price"])))
+
+
+def backtest_table(d):
+    """Every 15-min window in 1-min candles: at each minute, price vs the window's opening price in σ (bot's σ: 30 one-min
+    returns), minutes left, and whether the window closed on that side. The page asks it 'from here, how often did it hold?'"""
+    ts, o, c = d.ts.to_numpy(float), d.o.to_numpy(float), d.c.to_numpy(float); lr = np.diff(np.log(c), prepend=np.log(c[0]))
+    idx = {int(t): i for i, t in enumerate(ts)}; Z, TL, UP = [], [], []
+    for t0 in sorted({int(t) // 900 * 900 for t in ts}):
+        ii = [idx.get(t0 + 60 * k) for k in range(15)]
+        if any(i is None for i in ii) or ii[0] < 31: continue
+        K = o[ii[0]]; up = c[ii[14]] >= K
+        for m in range(1, 14):
+            i = ii[m - 1]; sv = float(np.std(lr[i - 29:i + 1], ddof=1)) or 1e-6; tl = 15 - m
+            Z.append(math.log(c[i] / K) / (sv * math.sqrt(max(tl - 0.5, 0.25)))); TL.append(tl); UP.append(up)
+    return dict(z=np.array(Z), tl=np.array(TL), up=np.array(UP, bool), n_win=len(UP) // 13 if UP else 0, days=(ts[-1] - ts[0]) / 86400 if len(ts) else 0)
+
+
+def bt_query(c, z, tl):
+    """'From z σ with tl min left, the side price was on finished on that side X of N times' (widens the bin if thin)."""
+    b = S[c]["bt"]
+    if not b or z is None or tl is None or not len(b["z"]): return None
+    side_up = z >= 0
+    for dz, dt in ((0.25, 1.0), (0.5, 1.5), (1.0, 2.5)):
+        k = (np.abs(b["z"] - z) <= dz) & (np.abs(b["tl"] - tl) <= dt)
+        if k.sum() >= 25 or dz == 1.0:
+            n = int(k.sum())
+            if not n: return None
+            held = int((b["up"][k] == side_up).sum())
+            return dict(n=n, held=held, rate=held / n, dz=dz, dt=dt, side="UP" if side_up else "DOWN", days=b["days"], windows=b["n_win"])
+
+
 # ---------------- the bot's real calls (your ntfy topic) ----------------
-LINE = re.compile(r"^(⭐|🔒|🔐|🚨|👀|🙈|🚫)\S*\s*(" + "|".join(COINS) + r")\b(.*)$")
-TITLE = re.compile(r"(?:^|·\s*)\S*\s*(" + "|".join(COINS) + r"): BUY (UP|DOWN)")
+LINE = re.compile(r"^(⭐|🔒|🔐|🚨|👀|🙈|🚫)\S*\s*(" + "|".join(MARKETS) + r")\b(.*)$")
+TITLE = re.compile(r"(?:^|·\s*)\S*\s*(" + "|".join(MARKETS) + r"): BUY (UP|DOWN)")
 KIND = {"⭐": "CALL", "🔒": "HOLDING", "🔐": "LOCK", "🚨": "FLIPPED", "👀": "in play", "🙈": "skip", "🚫": "no call"}
 LIVE = ("CALL", "HOLDING", "LOCK", "FLIPPED")
 
@@ -249,6 +348,7 @@ def note_bot(c, t, kind, side, line):
 
 
 def ntfy_stream(topic, gen):
+    tg = {v: k for k, v in BOT["topics"].items()}
     while BOT["gen"] == gen:
         try:
             with H.get(f"https://ntfy.sh/{topic}/json", params={"since": BOT["last_id"] or "12h"}, stream=True, timeout=90) as r:
@@ -260,7 +360,7 @@ def ntfy_stream(topic, gen):
                     if m.get("event") != "message" or m.get("id") in BOT["seen"]: continue
                     BOT["seen"].add(m.get("id")); BOT["last_id"] = m.get("id")
                     t = float(m.get("time", time.time())); title = (m.get("title") or "").replace("🌐 ALL · ", "")
-                    BOT["feed"].appendleft(dict(t=t, title=title[:160]))
+                    BOT["feed"].appendleft(dict(t=t, title=title[:160], group=tg.get(m.get("topic"), "crypto")))
                     g = TITLE.search(title)
                     if g: note_bot(g.group(1), t, "CALL", g.group(2), "⭐ " + title); log_call(g.group(1), t, "model", g.group(2), title)
                     for ln in (m.get("message") or "").splitlines():
@@ -310,7 +410,7 @@ def settle_loop():
             todo = [x for x in rows if x["result"] is None and x["t1"] < time.time() - 20]
             if not todo: continue
             try:
-                ms = get(f"{KALSHI}/markets", series_ticker=COINS[c]["k"], status="settled", limit=100).get("markets") or []
+                ms = get(f"{KALSHI}/markets", series_ticker=SERIES[c], status="settled", limit=100).get("markets") or []
                 byt = {int(ts_of(m_["close_time"])): m_ for m_ in ms}
                 for x in todo:
                     m_ = byt.get(x["t1"])
@@ -325,7 +425,7 @@ def settle_loop():
 
 def peak_after(c, x):
     """Best price you could have sold the called side at after the call (Kalshi 1-min candles)."""
-    j = get(f"{KALSHI}/series/{COINS[c]['k']}/markets/{x['tk']}/candlesticks", start_ts=int(x["t"]) - 60, end_ts=int(x["t1"]), period_interval=1)
+    j = get(f"{KALSHI}/series/{SERIES[c]}/markets/{x['tk']}/candlesticks", start_ts=int(x["t"]) - 60, end_ts=int(x["t1"]), period_interval=1)
     def v(d, k):
         if not isinstance(d, dict): return None
         if d.get(k + "_dollars") is not None: return float(d[k + "_dollars"])
@@ -338,21 +438,73 @@ def peak_after(c, x):
     return best
 
 
-def set_topic(topic):
+def set_topic(topic, group="crypto"):
     topic = (topic or "").strip()
     if topic and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic): raise ValueError("topic can only have letters, numbers, - and _")
-    BOT["gen"] += 1; BOT["topic"] = topic or None; BOT["ok"] = False; BOT["feed"].clear(); BOT["last"].clear(); BOT["model"].clear()
-    BOT["seen"].clear(); BOT["last_id"] = None
-    for v in CALLS.values(): v.clear()
+    if group not in TOPIC_FILE: raise ValueError("unknown group")
     try:
-        if topic: open(TOPIC_FILE, "w").write(topic)
-        elif os.path.exists(TOPIC_FILE): os.remove(TOPIC_FILE)
+        if topic: open(TOPIC_FILE[group], "w").write(topic)
+        elif os.path.exists(TOPIC_FILE[group]): os.remove(TOPIC_FILE[group])
     except Exception: pass
-    if topic: threading.Thread(target=ntfy_stream, args=(topic, BOT["gen"]), daemon=True).start()
+    if topic: BOT["topics"][group] = topic
+    else: BOT["topics"].pop(group, None)
+    restart_ntfy()
+
+
+def restart_ntfy():
+    """One ntfy connection for both channels (crypto + commodity topics), replaying the last 12 h."""
+    BOT["gen"] += 1; BOT["ok"] = False; BOT["feed"].clear(); BOT["last"].clear(); BOT["model"].clear(); BOT["seen"].clear(); BOT["last_id"] = None
+    for v in CALLS.values(): v.clear()
+    ts_ = ",".join(dict.fromkeys(BOT["topics"].values()))
+    if ts_: threading.Thread(target=ntfy_stream, args=(ts_, BOT["gen"]), daemon=True).start()
+
+
+def topic_on(c): return GROUP[c] in BOT["topics"]
 
 
 # ---------------- reads (same math as the bot) ----------------
 Phi = lambda x: 0.5 * (1 + math.erf(x / math.sqrt(2)))
+from statistics import NormalDist
+iPhi = NormalDist().inv_cdf
+
+
+def comm_sv(c):
+    d = S[c]["fut"]
+    if d is None or len(d) < 40: return None
+    return max(float(np.std(np.diff(np.log(d.c.to_numpy(float)[-31:])), ddof=1)), 2e-5)   # same σ as the bot: 30 one-minute returns
+
+
+def summary_comm(c, now):
+    """Commodity tab: live price = Kalshi-implied (strike + Kalshi's UP price + volatility); 'futures check' = Yahoo futures
+    shifted to Pyth's level, ≈10 min old, turned into a chance of UP that allows for the delay."""
+    s = S[c]; m = s["mk"]; out = dict(coin=c, group="commodity", closed=s["closed"] and not m, unit=UNIT[c])
+    if not m: return out
+    tl = (m["t1"] - now) / 60; K = m["strike"]; out.update(tk=m["tk"], strike=K, t1=m["t1"], t0=m["t0"], tl=tl)
+    kb = s["kbook"]; sv = comm_sv(c); h = math.sqrt(max(tl - 0.5, 0.25))
+    if kb and kb.get("tk") == m["tk"] and now - kb["t"] < 30:
+        out["kbook"] = kb
+        if kb.get("yb") is not None and kb.get("ya") is not None: out["kmid"] = (kb["yb"] + kb["ya"]) / 2
+    if "kmid" in out and sv:
+        zi = iPhi(min(max(out["kmid"], 0.02), 0.98)); px = K * math.exp(zi * sv * h)
+        out.update(px=px, live=True, z=zi, dist=px - K, dist_pct=(px / K - 1) * 100, sigma_usd=px * sv * h, px_src="kalshi")
+        if not s["ticks"] or now - s["ticks"][-1][0] >= 1: s["ticks"].append((now, px))
+        s["px"], s["px_t"] = px, kb["t"]
+    if s["fut_px"] and s["basis"] is not None and sv:
+        est = s["fut_px"] - s["basis"]; age = now - s["fut_t"]
+        zf = math.log(est / K) / (sv * math.sqrt(max(tl - 0.5, 0) + max(age, 0) / 60 + 0.25))
+        out.update(px_est=est, est_age=age, z_fut=zf, p_fair=Phi(zf), basis=s["basis"], fut_px=s["fut_px"])
+    if c == "GOLD" and s["paxg"]:
+        pg = [(t, p) for t, p in s["paxg"] if t >= m["t0"]]; last = s["paxg"][-1]
+        if pg and now - last[0] < 30: out["paxg"] = dict(px=last[1], since_open=(last[1] / pg[0][1] - 1) * 100, t=last[0])
+    bc = BOT["last"].get(c)
+    if bc and bc["t"] >= m["t0"] - 5: out["bot"] = bc
+    st = s.setdefault("evs", {})
+    if st.get("tk") != m["tk"]: st.clear(); st["tk"] = m["tk"]
+    if "kmid" in out:
+        sd = 1 if out["kmid"] >= 0.6 else -1 if out["kmid"] <= 0.4 else 0
+        if sd and st.get("sd") and sd != st["sd"]: ev(c, m["tk"], now, f"Kalshi swung to {'UP' if sd > 0 else 'DOWN'} ({out['kmid'] * 100:.0f}¢ UP)")
+        if sd: st["sd"] = sd
+    return out
 
 
 def spot_sv(c):
@@ -373,7 +525,9 @@ def flow(tr, now, sec):
 
 def summary(c, now=None):
     """What a tab shows: price vs target ($, %, σ), Kalshi's price, the bot's call, lock status."""
-    s = S[c]; now = now or time.time(); m = s["mk"]; px = s["px"]; out = dict(coin=c, px=px, live=now - s["px_t"] < 15)
+    now = now or time.time()
+    if GROUP[c] == "commodity": return summary_comm(c, now)
+    s = S[c]; m = s["mk"]; px = s["px"]; out = dict(coin=c, group="crypto", px=px, live=now - s["px_t"] < 15, closed=s["closed"] and not m)
     if m:
         tl = (m["t1"] - now) / 60; out.update(tk=m["tk"], strike=m["strike"], t1=m["t1"], t0=m["t0"], tl=tl)
         if px:
@@ -440,8 +594,64 @@ def lag(c, out, now):
 def m_ok(out, t): return out.get("t0") is not None and t >= out["t0"] - 5
 
 
+def kalshi_flow(s, now, m, out, whale):
+    """Kalshi takers: who's buying UP vs DOWN ($), per-minute bars, and whale orders (same-side trades within 5 s merged)."""
+    kt = sorted(s["ktr"], key=lambda x: x[0])
+    def sh(sec):
+        k = [x for x in kt if now - x[0] <= sec]; yu = sum(x[2] for x in k if x[1] == "yes"); nu = sum(x[2] for x in k if x[1] == "no")
+        return dict(yes_usd=yu, no_usd=nu, share_up=yu / (yu + nu) if yu + nu else None, n=len(k))
+    out["kflow"], out["kflow1"], out["kflow_win"] = sh(180), sh(60), sh(now - m["t0"] if m else 900)
+    bars = [[0.0, 0.0] for _ in range(15)]
+    for t, sd, usd, _, _ in kt:
+        k = int((now - t) // 60)
+        if 0 <= k < 15: bars[14 - k][0 if sd == "yes" else 1] += usd
+    out["kbars"] = [dict(b=b, s=s_) for b, s_ in bars]
+    wh, cur = [], None
+    for t, sd, usd, _, yp in kt:
+        if cur and cur["sd"] == sd and t - cur["t_last"] <= 5: cur["usd"] += usd; cur["t_last"] = t; cur["n"] += 1; continue
+        if cur and cur["usd"] >= whale: wh.append(cur)
+        cur = dict(t=t, t_last=t, sd=sd, usd=usd, n=1, px=yp if sd == "yes" else 1 - yp)
+    if cur and cur["usd"] >= whale: wh.append(cur)
+    out["kwhales"] = [dict(t=w["t"], side="UP" if w["sd"] == "yes" else "DOWN", usd=w["usd"], n=w["n"], px=w["px"]) for w in wh if now - w["t"] < 900][-12:][::-1]
+
+
+def state_comm(c, s, out, now, m):
+    kalshi_flow(s, now, m, out, CWHALE); out["whale_min"], out["whale_alert"] = CWHALE, CWHALE_ALERT
+    sv = comm_sv(c); pj = PROJ["kwhale"]
+    if m and "kmid" in out and sv and out.get("px"):
+        km = min(max(out["kmid"], .01), .99); bl = pj.get("blend") or [0, 1, 0]; sA = float(pj.get("sA", 1.0)); q80 = float(pj.get("q80", 1.2816 * sA))
+        sh = sv * math.sqrt(max(out["tl"], 0.5)); px = out["px"]
+        out["proj"] = dict(mid=px, lo80=px * math.exp(-q80 * sh), hi80=px * math.exp(q80 * sh), mu=0.0,
+                           p_up=1 / (1 + math.exp(-(bl[0] + bl[1] * math.log(km / (1 - km))))))
+    d = s["candles"]; b = s["basis"] or 0.0
+    if d is not None and len(d) > 61:
+        cl = d.c.to_numpy(float); lr = np.diff(np.log(cl[-91:])); sd_ = float(np.std(lr[-30:], ddof=1)) or 1e-6
+        out["ret"] = {k: float(np.log(cl[-1] / cl[-1 - n]) / (sd_ * math.sqrt(n))) for k, n in (("r1", 1), ("r5", 5), ("r15", 15), ("r60", 60))}
+    ch = s["chart"] or {}; out["chart"] = {k: v for k, v in ch.items() if k in ("4h", "1h")}
+    bx = s["boxes"] or {}; ref = out.get("px") or out.get("px_est")
+    if bx and ref:
+        out["levels"] = dict(swl=bx["swl"] - b if bx.get("swl") else None, swh=bx["swh"] - b if bx.get("swh") else None, sweep=bx.get("sweep"),
+                             boxes=[dict(kind=x[0], dir=x[1], lo=x[2] - b, hi=x[3] - b, tf=x[4]) for x in (bx.get("boxes") or []) if abs((x[2] + x[3]) / 2 - b - ref) / ref < 0.01][-10:])
+    out["settled"] = [dict(t1=r["t1"], up=r["up"], close=r["close"], strike=r["strike"]) for r in s["settled"][-16:]]
+    bc = out.get("bot")
+    if bc and bc.get("side") and "kmid" in out:
+        sd = bc["side"]; other = "DOWN" if sd == "UP" else "UP"; warn = []
+        k_side = out["kmid"] if sd == "UP" else 1 - out["kmid"]
+        if k_side < 0.5: warn.append(f"Kalshi now prices {sd} at {k_side * 100:.0f}¢")
+        if out.get("p_fair") is not None and (out["p_fair"] if sd == "UP" else 1 - out["p_fair"]) < 0.4: warn.append(f"futures check leans {other}")
+        kf = out["kflow1"]
+        if kf["share_up"] is not None and kf["n"] >= 3 and (kf["share_up"] if sd == "UP" else 1 - kf["share_up"]) < 0.3: warn.append(f"last minute Kalshi buyers mostly took {other}")
+        pg = out.get("paxg")
+        if pg and abs(pg["since_open"]) > 0.03 and (pg["since_open"] > 0) != (sd == "UP"): warn.append(f"PAXG (live gold) is {pg['since_open']:+.2f}% this window")
+        out["consistency"] = dict(side=sd, k_side=k_side, warn=warn)
+    terminal(c, out, now)
+    return out
+
+
 def state(c):
     s = S[c]; now = time.time(); out = summary(c, now); out["err"] = s["err"]; m = s["mk"]; px = s["px"]; d = s["candles"]
+    comm = GROUP[c] == "commodity"
+    if comm: return state_comm(c, s, out, now, m)
     if m and out.get("tl", 9) <= 1.2:
         avg = [p for t, p in s["ticks"] if t >= m["t1"] - 60]
         if avg: out["avg60"] = float(np.mean(avg))
@@ -484,6 +694,7 @@ def state(c):
     kr = list(s["kr"]); out["kraken"] = dict(px=kr[-1][1] if kr and now - kr[-1][0] < 900 else None, **flow(kr, now, 300))
     kt = [x for x in s["ktr"] if now - x[0] <= 180]; yu = sum(x[2] for x in kt if x[1] == "yes"); nu = sum(x[2] for x in kt if x[1] == "no")
     out["kflow"] = dict(yes_usd=yu, no_usd=nu, share_up=yu / (yu + nu) if yu + nu else None, n=len(kt))
+    kalshi_flow(s, now, m, out, 2000.0)
     if s["book"] and now - s["book"]["t"] < 10: out["book"] = s["book"]
     ch = s["chart"] or {}; out["chart"] = {k: v for k, v in ch.items() if k in ("4h", "1h")}
     bx = s["boxes"] or {}
@@ -507,8 +718,15 @@ def state(c):
 
 def terminal(c, out, now):
     """Everything the terminal-style page needs beyond the basics: verdict, minute bar, tape, gates, round log, call log."""
-    s = S[c]; m = s["mk"]
-    if not m: return
+    s = S[c]; m = s["mk"]; comm = GROUP[c] == "commodity"
+    rows = CALLS.get(c, []); out["calls"] = rows[::-1][:30]
+    out["record"] = dict(w=sum(x["result"] == "WIN" for x in rows), l=sum(x["result"] == "LOSS" for x in rows))
+    grp = [v for k, v in CALLS.items() if GROUP[k] == GROUP[c]]
+    out["record_all"] = dict(w=sum(x["result"] == "WIN" for v in grp for x in v), l=sum(x["result"] == "LOSS" for v in grp for x in v))
+    if not m:
+        out["verdict"] = dict(word="CLOSED", side=None, fired=[], why="no open 15-min window right now" + (": CME daily break (5-6 PM ET) or the weekend (Fri 5 PM to Sun 6 PM ET). It reopens when Kalshi lists the next window." if comm else ""), lean=None)
+        out["story"] = [dict(k="⏸", t=out["verdict"]["why"])]; out["gates"] = []; out["events"] = []
+        return
     out["minute"] = (now - m["t0"]) / 60
     tp = [(t, p) for t, p in s["ticks"] if t >= m["t0"]]
     if tp:
@@ -534,7 +752,7 @@ def terminal(c, out, now):
     else:
         if bc.get("kind") == "skip": why = "bot: " + bc["line"].split(" · ", 1)[-1]
         elif bc.get("kind") in ("in play", "no call"): why = "bot: no call yet · " + bc["line"].split(" · ", 1)[-1]
-        elif not BOT["topic"]: why = "bot not connected: type your ntfy topic above to see its real calls"
+        elif not topic_on(c): why = "bot not connected: type your ntfy topic above to see its real calls"
         else: why = "no call from the bot this round yet"
     # live lean from the data alone (not a bot call): price-vs-target odds, Kalshi's price and the 🎯 projection, averaged
     ps = [x for x in ((out.get("proj") or {}).get("p_up"), out.get("p_fair"), out.get("kmid")) if x is not None]
@@ -554,7 +772,14 @@ def terminal(c, out, now):
                           branch=first["branch"] if first else None, lean=lean)
     # gate array
     G = []; f1 = out.get("flow1") or {}
-    if f1.get("share") is not None and f1.get("n", 0) >= 5:
+    if comm:
+        kf = out.get("kflow") or {}
+        if kf.get("share_up") is not None and kf.get("n", 0) >= 2:
+            bs = kf["share_up"]; heavy = "UP" if bs >= 0.5 else "DOWN"; strong = max(bs, 1 - bs) >= 0.70
+            G.append(dict(name="KALSHI PRESSURE", st=("bad" if side and heavy != side else "warn") if strong else "ok",
+                          txt=f"{bs * 100:.0f}% of Kalshi taker $ bought UP (3 min, {kf['n']} trades)" + (f" · {heavy} pressure" if strong else "")))
+        else: G.append(dict(name="KALSHI PRESSURE", st="idle", txt="no Kalshi trades in the last 3 min"))
+    elif f1.get("share") is not None and f1.get("n", 0) >= 5:
         bs = f1["share"]; heavy = "UP" if bs >= 0.5 else "DOWN"; strong = max(bs, 1 - bs) >= 0.70
         G.append(dict(name="PRESSURE", st=("bad" if side and heavy != side else "warn") if strong else "ok",
                       txt=f"{bs * 100:.1f}% taker buy · {f1['buy'] + f1['sell']:.4g} {c}/60s" + (f" · {heavy} pressure" if strong else "")
@@ -566,7 +791,16 @@ def terminal(c, out, now):
     if (ch.get("4h") or {}).get("trend"):
         G.append(dict(name="TREND 4H", st="ok", txt=ch["4h"]["trend"] + (" · with the call" if "TREND" in fired else "")))
     age_p = now - s["px_t"] if s["px_t"] else 99; age_k = now - kb["t"] if kb.get("t") else 99; age = max(age_p, age_k)
-    G.append(dict(name="DATA FRESHNESS", st="ok" if age < 6 else "warn" if age < 30 else "bad", txt=f"{'fresh' if age < 6 else 'stale'} · price {age_p:.1f}s · Kalshi {age_k:.1f}s"))
+    if comm:
+        fa = out.get("est_age")
+        G.append(dict(name="DATA FRESHNESS", st="ok" if age_k < 10 else "warn" if age_k < 30 else "bad",
+                      txt=f"Kalshi {age_k:.1f}s · futures {fa / 60:.0f} min old (Yahoo delay)" if fa is not None else f"Kalshi {age_k:.1f}s · futures not loaded"))
+        if out.get("p_fair") is not None:
+            fs = "UP" if out["p_fair"] >= 0.5 else "DOWN"; agree = not side or fs == side
+            G.append(dict(name="FUTURES CHECK", st="ok" if agree else "warn", txt=f"futures ≈ {out['px_est']:.5g} (Pyth level, basis {out['basis']:+.3g}) → UP {out['p_fair'] * 100:.0f}%" + ("" if agree else f" · against {side}")))
+        pg = out.get("paxg")
+        if pg: G.append(dict(name="PAXG LIVE", st="ok", txt=f"PAXG {pg['px']:,.2f} · {pg['since_open']:+.3f}% this window (24/7 gold token)"))
+    else: G.append(dict(name="DATA FRESHNESS", st="ok" if age < 6 else "warn" if age < 30 else "bad", txt=f"{'fresh' if age < 6 else 'stale'} · price {age_p:.1f}s · Kalshi {age_k:.1f}s"))
     if ya is not None and yb is not None:
         spr = ya - yb; ok = spr <= 0.03 and (ask is None or 0.05 <= ask <= 0.95)
         G.append(dict(name="EXECUTION", st="ok" if ok else "warn", txt=f"spread {spr * 100:.0f}¢" + (f" · ask {ask * 100:.0f}¢" if ask is not None else "") + (" · inside limits" if ok else " · wide or extreme")))
@@ -583,15 +817,92 @@ def terminal(c, out, now):
     if cs and cs["warn"]:
         for w in cs["warn"]: ev(c, m["tk"], now, "⚠ " + w)
     out["events"] = EVENTS.get((c, int(m["t1"])), [])
-    rows = CALLS.get(c, []); out["calls"] = rows[::-1][:30]
-    out["record"] = dict(w=sum(x["result"] == "WIN" for x in rows), l=sum(x["result"] == "LOSS" for x in rows))
-    out["record_all"] = dict(w=sum(x["result"] == "WIN" for v in CALLS.values() for x in v), l=sum(x["result"] == "LOSS" for v in CALLS.values() for x in v))
+    out["story"] = story(c, out, now)
+
+
+def fnum(v, ref=None):
+    r = abs(ref if ref is not None else v)
+    return f"{v:,.2f}" if r >= 10 else f"{v:,.4f}" if r >= 1 else f"{v:,.5f}"
+
+
+def usd_s(v): return f"${v / 1e6:.2f}M" if v >= 1e6 else f"${v / 1e3:.1f}K" if v >= 1e3 else f"${v:.0f}"
+
+
+def story(c, out, now):
+    """The live briefing under the call: where price is, where it's projected, what the backtest says from here, moves by
+    interval, nearest gaps/levels, pressure, the bot. Rebuilt every second from the live data."""
+    L = []; comm = GROUP[c] == "commodity"; px, K, tl = out.get("px"), out.get("strike"), out.get("tl")
+    end = datetime.fromtimestamp(out["t1"]).strftime("%I:%M %p").lstrip("0") if out.get("t1") else ""
+    if px and K:
+        d = px - K
+        L.append(dict(k="📍", t=(f"Pyth ≈ {fnum(px)} (Kalshi-implied, live) " if comm else f"{c} {fnum(px)} ")
+                      + f"is {'▲' if d >= 0 else '▼'} {fnum(abs(d), px)} ({abs(out.get('dist_pct', 0)):.2f}%) {'over' if d >= 0 else 'under'} the "
+                      + (f"strike {fnum(K)}" if comm else f"{end} target {fnum(K)}") + (f" · {out['z']:+.2f}σ" if out.get("z") is not None else "")
+                      + f" · {max(tl, 0):.1f} min left", tone="up" if d >= 0 else "dn"))
+    if comm and out.get("px_est") is not None:
+        L.append(dict(k="🛢" if c in ("WTI", "BRENT", "NATGAS") else "🪙", t=f"futures check: {fnum(out['px_est'])} at Pyth level ({out['est_age'] / 60:.0f} min old, basis {out['basis']:+.3g})"
+                      f" → UP {out['p_fair'] * 100:.0f}% allowing for the delay", tone="up" if out["p_fair"] >= .5 else "dn"))
+    pg = out.get("paxg")
+    if pg: L.append(dict(k="🟡", t=f"PAXG (live gold token) {pg['since_open']:+.3f}% since the window opened → leans {'UP' if pg['since_open'] >= 0 else 'DOWN'}", tone="up" if pg["since_open"] >= 0 else "dn"))
+    pj = out.get("proj")
+    if pj:
+        pu = pj["p_up"]; ps = "UP" if pu >= .5 else "DOWN"
+        L.append(dict(k="🎯", t=f"projected close {fnum(pj['mid'], px)} (80% range {fnum(pj['lo80'], px)}–{fnum(pj['hi80'], px)}) → {ps} {max(pu, 1 - pu) * 100:.0f}%"
+                      + (f" · Kalshi {ps} at {(out['kmid'] if ps == 'UP' else 1 - out['kmid']) * 100:.0f}¢" if out.get("kmid") is not None else ""), tone="up" if pu >= .5 else "dn"))
+    zq = out.get("z_fut") if comm else out.get("z")
+    bq = bt_query(c, zq, tl)
+    if bq:
+        L.append(dict(k="📊", t=f"backtest ({bq['days']:.0f} days, {bq['windows']} windows of 1-min {'futures' if comm else 'prices'}): from {zq:+.1f}σ (±{bq['dz']:g}) with "
+                      f"{max(tl - bq['dt'], 0):.0f}-{tl + bq['dt']:.0f} min left, {bq['side']} held {bq['rate'] * 100:.0f}% ({bq['held']} of {bq['n']})", tone="up" if bq["side"] == "UP" else "dn"))
+    elif S[c]["bt"] is None: L.append(dict(k="📊", t="backtest loading (1-min history for this market)…", tone=""))
+    r = out.get("ret") or {}; ch = out.get("chart") or {}
+    mv = " · ".join(f"{k} {r[n]:+.2f}σ" for k, n in (("1m", "r1"), ("5m", "r5"), ("15m", "r15"), ("1h", "r60")) if r.get(n) is not None)
+    tr = " · ".join(f"{tf} {ch[tf]['trend']}" + (f" (RSI {ch[tf]['rsi']:.0f})" if ch[tf].get("rsi") == ch[tf].get("rsi") else "") for tf in ("1h", "4h") if ch.get(tf))
+    if mv or tr: L.append(dict(k="📈", t=("moves " + mv if mv else "") + (" · trend " + tr if tr else "") + (" (futures)" if comm else ""), tone=""))
+    lv = out.get("levels") or {}; ref = px or out.get("px_est")
+    if ref and lv:
+        bx = lv.get("boxes") or []; below = [b for b in bx if b["hi"] <= ref]; above = [b for b in bx if b["lo"] >= ref]
+        parts = []
+        if below: b = max(below, key=lambda b: b["hi"]); parts.append(f"support {b['tf']} {b['kind']} {fnum(b['lo'], ref)}–{fnum(b['hi'], ref)} ({fnum(ref - b['hi'], ref)} below)")
+        if above: b = min(above, key=lambda b: b["lo"]); parts.append(f"resistance {b['tf']} {b['kind']} {fnum(b['lo'], ref)}–{fnum(b['hi'], ref)} ({fnum(b['lo'] - ref, ref)} above)")
+        if lv.get("swl") and lv.get("swh"): parts.append(f"swing {fnum(lv['swl'], ref)} / {fnum(lv['swh'], ref)}")
+        if lv.get("sweep"): parts.append("swept the lows and reclaimed" if lv["sweep"] > 0 else "swept the highs and rejected")
+        if K and below and above:
+            gb = [b for b in bx if min(K, ref) < (b["lo"] + b["hi"]) / 2 < max(K, ref)]
+            if gb: parts.append(f"{len(gb)} level(s) between price and the {'strike' if comm else 'target'}: price must break them to flip")
+        if parts: L.append(dict(k="📦", t=" · ".join(parts), tone=""))
+    if comm:
+        kf, kw = out.get("kflow") or {}, out.get("kwhales") or []
+        t = (f"Kalshi takers {kf['share_up'] * 100:.0f}% UP over 3 min ({usd_s(kf['yes_usd'])} UP / {usd_s(kf['no_usd'])} DOWN)" if kf.get("share_up") is not None else "no Kalshi trades in 3 min")
+        if kw: w = kw[0]; t += f" · {'🐋' if w['usd'] >= CWHALE_ALERT else 'big'} {w['side']} {usd_s(w['usd'])} at {w['px'] * 100:.0f}¢ {int(now - w['t'])}s ago"
+        L.append(dict(k="💸", t=t, tone="up" if (kf.get("share_up") or .5) >= .5 else "dn"))
+    else:
+        f1, f5, kf = out.get("flow1") or {}, out.get("flow5") or {}, out.get("kflow") or {}
+        t = " · ".join(x for x in (f"Coinbase takers {f1['share'] * 100:.0f}% buy (60 s)" if f1.get("share") is not None else "",
+                                   f"{f5['share'] * 100:.0f}% (5 min)" if f5.get("share") is not None else "",
+                                   f"Kalshi takers {kf['share_up'] * 100:.0f}% UP (3 min)" if kf.get("share_up") is not None else "") if x)
+        bg = out.get("big") or []
+        if bg: t += f" · whale {bg[0]['side']} {usd_s(bg[0]['usd'])} {int(now - bg[0]['t'])}s ago"
+        if t: L.append(dict(k="💸", t=t, tone="up" if (f1.get("share") or .5) >= .5 else "dn"))
+    st = S[c]["settled"][-10:]
+    if st: L.append(dict(k="🕘", t="last windows " + "".join("▲" if r["up"] else "▼" for r in st) + f" (oldest → newest) · {sum(r['up'] for r in st)} of {len(st)} UP", tone=""))
+    V = out.get("verdict") or {}; bc = out.get("bot") or {}
+    if not topic_on(c): L.append(dict(k="🤖", t="bot: not connected (type the ntfy topic above)", tone=""))
+    elif V.get("side"):
+        ln = V.get("lean") or {}
+        L.append(dict(k="🤖", t=f"bot: {', '.join(V['fired']) or 'call'} {V['side']}" + (f" at {V['ask'] * 100:.0f}¢" if V.get("ask") else "")
+                      + (f" (called min {V['called_min']})" if V.get("called_min") else "")
+                      + (f" · live data {'agrees' if ln.get('side') == V['side'] else 'DISAGREES'} ({ln['side']} {ln['p'] * 100:.0f}%)" if ln else ""), tone="up" if V["side"] == "UP" else "dn"))
+    elif bc: L.append(dict(k="🤖", t="bot: " + bc["line"][:200], tone=""))
+    else: L.append(dict(k="🤖", t="bot: no line for this market this round yet", tone=""))
+    return L
 
 
 def candles_json(c):
     d = S[c]["candles"]
     if d is None: return []
-    d = d.tail(150); return [dict(time=int(t), open=o, high=h, low=l, close=cl) for t, o, h, l, cl in zip(d.ts, d.o, d.h, d.l, d.c)]
+    b = (S[c]["basis"] or 0.0) if GROUP[c] == "commodity" else 0.0           # commodities: futures shifted to Pyth's level
+    d = d.tail(150); return [dict(time=int(t), open=o - b, high=h - b, low=l - b, close=cl - b) for t, o, h, l, cl in zip(d.ts, d.o, d.h, d.l, d.c)]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -601,16 +912,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def coin(self, q):
-        c = (q.get("coin") or ["BTC"])[0].upper(); return c if c in COINS else "BTC"
+        c = (q.get("coin") or ["BTC"])[0].upper(); return c if c in GROUP else "BTC"
     def do_GET(self):
         u = urlparse(self.path); q = parse_qs(u.query)
         try:
             if u.path in ("/", "/index.html"): return self.send(open(os.path.join(HERE, "index.html"), "rb").read(), "text/html; charset=utf-8")
             if u.path == "/api/state":
                 c = self.coin(q); FOCUS[c] = time.time(); st = state(c); now = time.time()
-                st["tabs"] = [summary(k, now) for k in COINS]
+                g = GROUP[c]; st["tabs"] = [summary(k, now) for k in (COINS if g == "crypto" else COMMS)]
                 for x in st["tabs"]: x.pop("kbook", None)
-                st.update(feed=list(BOT["feed"])[:15], bot_ok=BOT["ok"], bot_on=bool(BOT["topic"]), bot_err=BOT["err"], now=now, lag_min=LAG_MIN, lag_note=LAG_NOTE)
+                st.update(group=g, feed=[x for x in BOT["feed"] if x.get("group") == g][:15], bot_ok=BOT["ok"], bot_on=topic_on(c), bot_err=BOT["err"], now=now,
+                          lag_min=LAG_MIN, lag_note=LAG_NOTE, groups={k: dict(on=k in BOT["topics"]) for k in TOPIC_FILE})
                 return self.send(json.dumps(st, default=float))
             if u.path == "/api/candles": return self.send(json.dumps(candles_json(self.coin(q))))
             return self.send("not found", "text/plain", 404)
@@ -620,7 +932,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == "/api/topic":
                 n = int(self.headers.get("Content-Length") or 0); body = json.loads(self.rfile.read(n) or b"{}")
-                set_topic(body.get("topic")); return self.send(json.dumps(dict(ok=True, on=bool(BOT["topic"]))))
+                g = body.get("group") or "crypto"; set_topic(body.get("topic"), g); return self.send(json.dumps(dict(ok=True, on=g in BOT["topics"])))
             return self.send("not found", "text/plain", 404)
         except Exception as e: return self.send(json.dumps(dict(ok=False, error=str(e))), code=400)
 
@@ -629,10 +941,15 @@ def start():
     threading.Thread(target=cb_stream, daemon=True).start(); threading.Thread(target=settle_loop, daemon=True).start()
     for c in COINS:
         loop(cb_ticker, 2, 5, c); loop(k_market, 5, 10, c); loop(k_book, 2, 8, c); loop(cb_candles, 15, 60, c)
-        loop(cb_book, 2, None, c); loop(cb_trades, 2, None, c); loop(k_trades, 4, None, c); loop(kr_trades, 4, None, c)
-    t = os.getenv("NTFY_TOPICS", "").split(",")[0].strip()
-    if not t and os.path.exists(TOPIC_FILE): t = open(TOPIC_FILE).read().strip()
-    if t: set_topic(t)
+        loop(cb_book, 2, None, c); loop(cb_trades, 2, None, c); loop(k_trades, 4, None, c); loop(kr_trades, 4, None, c); loop(k_settled, 120, 600, c)
+    for c in COMMS:
+        loop(k_market, 5, 15, c); loop(k_book, 2, 10, c); loop(k_trades, 4, 30, c); loop(k_settled, 60, 300, c); loop(yf_bars, 20, 120, c)
+    loop(paxg, 3, 30, "GOLD")
+    env = [x.strip() for x in os.getenv("NTFY_TOPICS", "").split(",")]
+    for i, g in enumerate(("crypto", "commodity")):
+        t = env[i] if i < len(env) and env[i] else (open(TOPIC_FILE[g]).read().strip() if os.path.exists(TOPIC_FILE[g]) else "")
+        if t and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", t): BOT["topics"][g] = t
+    restart_ntfy()
 
 
 def lan_ip():
