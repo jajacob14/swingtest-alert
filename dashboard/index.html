@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kalshi 15m live</title>
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+:root{--bg:#0b0e13;--panel:#121722;--line:#222a38;--text:#d9e0ea;--dim:#7d8aa0;--up:#2bbf8a;--down:#e5566a;--warn:#e8a93a;--accent:#5b9cff;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+header h1{font-size:14px;margin:0 10px 0 0;letter-spacing:.04em;color:var(--dim);font-weight:600}
+.tab{padding:5px 10px;border:1px solid var(--line);border-radius:6px;cursor:pointer;font-family:var(--mono);font-size:12px;background:var(--panel)}
+.tab.on{border-color:var(--accent);color:#fff}
+.tab small{color:var(--dim);margin-left:4px}
+#clock{margin-left:auto;font-family:var(--mono);font-size:20px;font-weight:700}
+#status{font-size:11px;color:var(--dim);width:100%}
+main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr);gap:10px;padding:10px 16px 30px}
+@media (max-width:1200px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media (max-width:760px){main{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
+.card h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 8px;font-weight:600;display:flex;justify-content:space-between;gap:8px}
+.span2{grid-column:span 2}@media (max-width:760px){.span2{grid-column:auto}}
+.big{font-family:var(--mono);font-size:26px;font-weight:700}
+.mono{font-family:var(--mono)}
+.up{color:var(--up)}.down{color:var(--down)}.dim{color:var(--dim)}.warn{color:var(--warn)}
+.row{display:flex;justify-content:space-between;gap:10px;padding:2px 0;border-bottom:1px dashed #1b2230}
+.row:last-child{border-bottom:0}
+.row b{font-family:var(--mono);font-weight:600;text-align:right}
+.verdict{font-size:20px;font-weight:800;font-family:var(--mono);margin:4px 0}
+.pill{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;border:1px solid var(--line);margin:2px 4px 2px 0}
+.pill.ok{border-color:var(--up);color:var(--up)}.pill.no{color:var(--dim)}
+.bar{height:8px;background:#1b2230;border-radius:4px;overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12px}
+td{padding:1px 4px}td.q{text-align:right}
+.ladder td.w{width:45%}
+.ladder .fill{height:10px;border-radius:2px}
+#chart,#pchart{width:100%;height:340px}#pchart{height:150px}
+.alert{border:1px solid var(--warn);color:var(--warn);border-radius:6px;padding:6px 8px;margin-top:6px}
+.agree{border:1px solid var(--up);color:var(--up);border-radius:6px;padding:6px 8px;margin-top:6px}
+.feed div{padding:3px 0;border-bottom:1px dashed #1b2230;font-size:12px}
+.vbars{display:flex;align-items:flex-end;gap:2px;height:60px}
+.vbars div{flex:1;display:flex;flex-direction:column;justify-content:flex-end}
+.legend{font-size:11px;color:var(--dim)}.legend span{margin-right:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>KALSHI 15M · LIVE</h1>
+  <div id="tabs" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+  <div id="clock">--:--</div>
+  <div id="status">connecting…</div>
+</header>
+<main>
+  <section class="card">
+    <h2><span>Verdict now</span><span id="tk" class="mono"></span></h2>
+    <div class="row"><span>Spot (Coinbase)</span><b id="px">–</b></div>
+    <div class="row"><span>Target</span><b id="strike">–</b></div>
+    <div class="row"><span>Distance</span><b id="dist">–</b></div>
+    <div class="row"><span>Distance in σ (volatility to the close)</span><b id="z">–</b></div>
+    <div class="verdict" id="verdict">–</div>
+    <div class="row"><span>Price + volatility: chance UP</span><b id="pfair">–</b></div>
+    <div class="row"><span>Kalshi price for UP (mid)</span><b id="kmid">–</b></div>
+    <div class="row"><span>🎯 Projection: chance UP</span><b id="pproj">–</b></div>
+    <div class="row"><span>🎯 Close ≈ (80% range)</span><b id="pclose">–</b></div>
+    <div class="row" id="avgrow" style="display:none"><span>Last-60s average (settles on this)</span><b id="avg60">–</b></div>
+    <h2 style="margin-top:10px"><span>🔐 Lock rule (same as the bot)</span></h2>
+    <div id="lock">–</div>
+  </section>
+
+  <section class="card span2">
+    <h2><span>1-min candles · target · 🎯 80% range · 📦 boxes · swing levels</span><span class="legend"><span style="color:var(--accent)">— target</span><span style="color:#b48cff">-- 🎯 range</span></span></h2>
+    <div id="chart"></div>
+  </section>
+
+  <section class="card">
+    <h2><span>The bot's call vs live data</span><span id="botst" class="dim"></span></h2>
+    <div id="bot">–</div>
+    <div id="cons"></div>
+    <h2 style="margin-top:10px"><span>This window: chance UP over time</span></h2>
+    <div id="pchart"></div>
+    <div class="legend"><span style="color:var(--up)">— price + volatility</span><span style="color:var(--accent)">— Kalshi</span><span style="color:#b48cff">— 🎯 projection</span></div>
+  </section>
+
+  <section class="card">
+    <h2><span>Kalshi book</span><span id="kage" class="dim"></span></h2>
+    <table class="mono" id="kbook"></table>
+    <div style="margin-top:6px" class="row"><span>Kalshi trades, last 3 min</span><b id="kflow">–</b></div>
+    <div class="bar" id="kbar"></div>
+  </section>
+
+  <section class="card">
+    <h2><span>Coinbase book (binned)</span><span id="bstep" class="dim"></span></h2>
+    <table class="ladder" id="ladder"></table>
+    <div class="row"><span>Resting size within 0.1% (buy vs sell)</span><b id="imb">–</b></div>
+    <div class="row"><span>🚩 Walls pulled before price got there (2 min)</span><b id="fake">–</b></div>
+  </section>
+
+  <section class="card">
+    <h2><span>Who is buying (Coinbase takers)</span></h2>
+    <div class="row"><span>Last 1 min</span><b id="f1">–</b></div>
+    <div class="bar" id="f1bar"></div>
+    <div class="row"><span>Last 5 min</span><b id="f5">–</b></div>
+    <div class="row"><span>Since the window opened</span><b id="fw">–</b></div>
+    <div class="vbars" id="vbars" title="each bar = 1 minute; green bought by takers, red sold"></div>
+    <div class="legend">last 15 minutes, 1 bar a minute (green taker buys, red taker sells)</div>
+    <h2 style="margin-top:10px"><span>Kraken cross-check (5 min)</span></h2>
+    <div class="row"><span>Kraken price / gap to Coinbase</span><b id="krpx">–</b></div>
+    <div class="row"><span>Kraken taker buys</span><b id="krf">–</b></div>
+  </section>
+
+  <section class="card">
+    <h2><span>Big trades ≥ $10K (15 min)</span></h2>
+    <div class="feed" id="big"></div>
+  </section>
+
+  <section class="card">
+    <h2><span>📈 Trend (closed candles) · 📦 levels</span></h2>
+    <div id="trend"></div>
+    <div id="levels" style="margin-top:6px"></div>
+  </section>
+
+  <section class="card">
+    <h2><span>Bot pushes (ntfy)</span></h2>
+    <div class="feed" id="feed"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const COINS = ["BTC","ETH","SOL","XRP","DOGE"];
+let coin = (location.hash.slice(1) || "BTC").toUpperCase(); if (!COINS.includes(coin)) coin = "BTC";
+let S = null, lastOk = 0, hist = {}, curTk = {};
+const dp = p => p >= 1000 ? 0 : p >= 10 ? 2 : p >= 1 ? 4 : 5;
+const fmt = (v, p) => v == null ? "–" : Number(v).toLocaleString(undefined, {minimumFractionDigits: dp(p ?? v), maximumFractionDigits: dp(p ?? v)});
+const pct = v => v == null ? "–" : (v * 100).toFixed(0) + "%";
+const cents = v => v == null ? "–" : (v * 100).toFixed(0) + "¢";
+const usd = v => v >= 1e6 ? "$" + (v / 1e6).toFixed(2) + "M" : v >= 1e3 ? "$" + (v / 1e3).toFixed(1) + "K" : "$" + (v || 0).toFixed(0);
+const ud = p => p == null ? "" : p >= 0.5 ? "up" : "down";
+const ago = t => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? s.toFixed(0) + "s" : (s / 60).toFixed(0) + "m"; };
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function tabs() {
+  $("tabs").innerHTML = COINS.map(c => {
+    const x = (S && S.coins && S.coins[c]) || {}; const z = x.z;
+    const zt = z == null ? "" : `<small class="${z > 0 ? "up" : "down"}">${z > 0 ? "▲" : "▼"}${Math.abs(z).toFixed(1)}σ</small>`;
+    const b = x.bot && ["CALL","HOLDING","LOCK","FLIPPED"].includes(x.bot) ? `<small class="warn">${x.bot === "LOCK" ? "🔐" : x.bot === "FLIPPED" ? "🚨" : "⭐"}</small>` : "";
+    return `<span class="tab ${c === coin ? "on" : ""}" data-c="${c}">${c}${zt}${b}</span>`;
+  }).join("");
+  document.querySelectorAll(".tab").forEach(el => el.onclick = () => { coin = el.dataset.c; location.hash = coin; candles(true); poll(); tabs(); });
+}
+
+// charts
+const base = {layout: {background: {color: "transparent"}, textColor: "#7d8aa0"}, grid: {vertLines: {color: "#1a2130"}, horzLines: {color: "#1a2130"}},
+  timeScale: {timeVisible: true, secondsVisible: false, borderColor: "#222a38"}, rightPriceScale: {borderColor: "#222a38"}, crosshair: {mode: 0}, autoSize: true,
+  localization: {timeFormatter: t => new Date(t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}};
+base.timeScale.tickMarkFormatter = t => new Date(t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+const ch = LightweightCharts.createChart($("chart"), base);
+const cs = ch.addCandlestickSeries({upColor: "#2bbf8a", downColor: "#e5566a", borderVisible: false, wickUpColor: "#2bbf8a", wickDownColor: "#e5566a"});
+let plines = [];
+const pc = LightweightCharts.createChart($("pchart"), {...base, rightPriceScale: {borderColor: "#222a38", scaleMargins: {top: .05, bottom: .05}},
+  timeScale: {...base.timeScale, secondsVisible: true}});
+const pF = pc.addLineSeries({color: "#2bbf8a", lineWidth: 2, priceFormat: {type: "percent"}}),
+      pK = pc.addLineSeries({color: "#5b9cff", lineWidth: 2}), pP = pc.addLineSeries({color: "#b48cff", lineWidth: 2});
+pF.createPriceLine({price: 50, color: "#444", lineStyle: 2, lineWidth: 1, axisLabelVisible: false});
+
+async function candles(reset) {
+  try {
+    const r = await fetch(`/api/candles?coin=${coin}`); const d = await r.json();
+    if (reset) cs.setData([]);
+    if (d.length) { const p = dp(d[d.length - 1].close); cs.applyOptions({priceFormat: {type: "price", precision: p, minMove: 1 / 10 ** p}}); cs.setData(d); }
+    if (reset) ch.timeScale().scrollToRealTime();
+  } catch (e) {}
+}
+
+function drawLines(s) {
+  plines.forEach(l => cs.removePriceLine(l)); plines = [];
+  const add = (price, color, title, style = 0, w = 1) => price != null && plines.push(cs.createPriceLine({price, color, lineWidth: w, lineStyle: style, axisLabelVisible: true, title}));
+  add(s.strike, "#5b9cff", "target", 0, 2);
+  if (s.proj) { add(s.proj.hi80, "#b48cff", "🎯 hi", 2); add(s.proj.lo80, "#b48cff", "🎯 lo", 2); add(s.proj.mid, "#b48cff", "🎯", 1); }
+  const L = s.levels || {};
+  add(L.swl, "#2bbf8a88", "swing low", 3); add(L.swh, "#e5566a88", "swing high", 3);
+  (L.boxes || []).slice(-6).forEach(b => { const c = b.dir > 0 ? "#2bbf8a55" : "#e5566a55"; add(b.lo, c, `${b.tf} ${b.kind}`, 1); add(b.hi, c, "", 1); });
+}
+
+function render(s) {
+  $("tk").textContent = s.tk || "";
+  $("px").textContent = fmt(s.px); $("strike").textContent = fmt(s.strike, s.px);
+  if (s.dist != null) { $("dist").innerHTML = `<span class="${s.dist >= 0 ? "up" : "down"}">${s.dist >= 0 ? "+" : ""}${fmt(s.dist, s.px)}</span>` + (s.sigma_usd ? ` <span class="dim">(1σ ≈ ${fmt(s.sigma_usd, s.px)})</span>` : ""); }
+  $("z").innerHTML = s.z == null ? "–" : `<span class="${s.z > 0 ? "up" : "down"}">${s.z > 0 ? "+" : ""}${s.z.toFixed(2)}σ</span>`;
+  const pu = s.proj ? s.proj.p_up : s.p_fair;
+  $("verdict").innerHTML = pu == null ? "–" : `<span class="${ud(pu)}">${pu >= .5 ? "▲ UP" : "▼ DOWN"} ${pct(Math.max(pu, 1 - pu))}</span> <span class="dim" style="font-size:12px">(🎯 projection)</span>`;
+  $("pfair").innerHTML = s.p_fair == null ? "–" : `<span class="${ud(s.p_fair)}">${pct(s.p_fair)}</span>`;
+  $("kmid").innerHTML = s.kmid == null ? "–" : `<span class="${ud(s.kmid)}">${cents(s.kmid)}</span>` + (s.kbook ? ` <span class="dim">(bid ${cents(s.kbook.yb)} / ask ${cents(s.kbook.ya)})</span>` : "");
+  $("pproj").innerHTML = s.proj ? `<span class="${ud(s.proj.p_up)}">${pct(s.proj.p_up)}</span>` : "–";
+  $("pclose").textContent = s.proj ? `${fmt(s.proj.mid, s.px)} (${fmt(s.proj.lo80, s.px)}–${fmt(s.proj.hi80, s.px)})` : "–";
+  $("avgrow").style.display = s.avg60 != null ? "" : "none";
+  if (s.avg60 != null) $("avg60").innerHTML = `<span class="${s.avg60 >= s.strike ? "up" : "down"}">${fmt(s.avg60, s.px)} → ${s.avg60 >= s.strike ? "UP" : "DOWN"}</span>`;
+  // lock
+  if (s.lock) {
+    const k = s.lock.checks, p = (ok, t) => `<span class="pill ${ok ? "ok" : "no"}">${ok ? "✓" : "·"} ${t}</span>`;
+    $("lock").innerHTML = `<div class="verdict ${s.lock.met ? ud(s.lock.side === "UP" ? 1 : 0) : "dim"}" style="font-size:16px">${s.lock.met ? "🔐 " + s.lock.side + " LOCKED at " + cents(s.lock.ask) : "not locked · leaning " + s.lock.side}</div>`
+      + p(k.z, `|z| ${s.lock.z.toFixed(2)} ≥ 2.5`) + p(k.time, `3–8 min left (${s.tl.toFixed(1)})`) + p(k.price, `${s.lock.side} ask ${cents(s.lock.ask)} in 80–97¢`);
+  } else $("lock").innerHTML = `<span class="dim">waiting for price and Kalshi book</span>`;
+  // bot
+  if (!s.bot_on) $("bot").innerHTML = `<span class="dim">Bot calls aren't connected. Restart with <span class="mono">NTFY_TOPICS=&lt;your crypto topic&gt;</span> to compare them here.</span>`;
+  else if (!s.bot) $("bot").innerHTML = `<span class="dim">No call from the bot for ${coin} in this window yet.</span>`;
+  else $("bot").innerHTML = `<div class="verdict ${s.bot.side === "UP" ? "up" : s.bot.side === "DOWN" ? "down" : ""}" style="font-size:16px">${esc(s.bot.kind)} ${esc(s.bot.side || "")}</div><div class="mono dim" style="font-size:11px">${esc(s.bot.line)} · ${ago(s.bot.t)} ago</div>`;
+  $("botst").textContent = s.bot_on ? (s.bot_ok ? "ntfy connected" : "ntfy reconnecting…") : "";
+  const c = s.consistency;
+  $("cons").innerHTML = !c ? "" : c.warn.length ? `<div class="alert">⚠ Live data now disagrees with the ${esc(c.side)} call:<br>• ${c.warn.map(esc).join("<br>• ")}</div>`
+    : `<div class="agree">✓ Live data still backs ${esc(c.side)}: price+vol ${pct(c.p_side)}${c.k_side != null ? ", Kalshi " + cents(c.k_side) : ""}${c.flow_side != null ? ", last-minute buyers " + pct(c.flow_side) : ""}</div>`;
+  // kalshi book
+  const kb = s.kbook;
+  if (kb) {
+    const rows = [];
+    const asks = (kb.no || []).map(([p, q]) => [1 - p, q]).sort((a, b) => b[0] - a[0]).slice(-5), bids = (kb.yes || []).slice(0, 5);
+    const mx = Math.max(1, ...asks.map(x => x[1]), ...bids.map(x => x[1]));
+    asks.forEach(([p, q]) => rows.push(`<tr><td class="down">UP ask ${cents(p)}</td><td class="q">${q.toFixed(0)}</td><td style="width:40%"><div class="fill" style="height:8px;background:var(--down);width:${q / mx * 100}%"></div></td></tr>`));
+    bids.forEach(([p, q]) => rows.push(`<tr><td class="up">UP bid ${cents(p)}</td><td class="q">${q.toFixed(0)}</td><td><div class="fill" style="height:8px;background:var(--up);width:${q / mx * 100}%"></div></td></tr>`));
+    $("kbook").innerHTML = rows.join(""); $("kage").textContent = ago(kb.t) + " ago";
+  }
+  const kf = s.kflow || {};
+  $("kflow").innerHTML = kf.share_up == null ? `<span class="dim">no trades</span>` : `${usd(kf.yes_usd)} UP / ${usd(kf.no_usd)} DOWN (${pct(kf.share_up)} UP)`;
+  $("kbar").innerHTML = kf.share_up == null ? "" : `<i style="width:${kf.share_up * 100}%;background:var(--up)"></i><i style="flex:1;background:var(--down)"></i>`;
+  // coinbase ladder
+  const b = s.book;
+  if (b) {
+    const all = [...b.asks.map(x => x[1]), ...b.bids.map(x => x[1])], mx = Math.max(...all, 1e-9), fl = new Set((b.fake_lv || []).map(x => x[1].toFixed(8)));
+    const row = (p, q, side) => `<tr><td class="${side === "s" ? "down" : "up"}">${fmt(p, s.px)}${fl.has(Number(p).toFixed(8)) ? " 🚩" : ""}${q >= 3 * b.med ? " <span class='warn'>wall</span>" : ""}</td><td class="q">${q.toFixed(q >= 100 ? 0 : 2)}</td>`
+      + `<td class="w"><div class="fill" style="background:${side === "s" ? "var(--down)" : "var(--up)"};width:${q / mx * 100}%"></div></td></tr>`;
+    $("ladder").innerHTML = b.asks.slice(0, 6).reverse().map(x => row(x[0], x[1], "s")).join("") + `<tr><td colspan=3 class="dim" style="text-align:center">— ${fmt(b.mid)} —</td></tr>` + b.bids.slice(0, 6).map(x => row(x[0], x[1], "b")).join("");
+    $("bstep").textContent = `steps of ${fmt(b.step, b.step)}`;
+    $("imb").innerHTML = `<span class="${b.imb >= 0 ? "up" : "down"}">${b.imb >= 0 ? "buy side" : "sell side"} heavier ${Math.abs(b.imb * 100).toFixed(0)}%</span>`;
+    $("fake").innerHTML = (b.fake_buy || b.fake_sell) ? `<span class="warn">${b.fake_buy} buy · ${b.fake_sell} sell</span>` : `<span class="dim">none</span>`;
+  }
+  // flow
+  const F = (f, id) => { $(id).innerHTML = !f || f.share == null ? "–" : `<span class="${ud(f.share)}">${pct(f.share)} bought</span> <span class="dim">${usd(f.buy_usd)} / ${usd(f.sell_usd)}</span>`; };
+  F(s.flow1, "f1"); F(s.flow5, "f5"); F(s.flow_win, "fw");
+  $("f1bar").innerHTML = s.flow1 && s.flow1.share != null ? `<i style="width:${s.flow1.share * 100}%;background:var(--up)"></i><i style="flex:1;background:var(--down)"></i>` : "";
+  const bars = s.bars || [], vm = Math.max(1e-9, ...bars.map(x => x.b + x.s));
+  $("vbars").innerHTML = bars.map(x => `<div><i style="display:block;background:var(--up);height:${x.b / vm * 60}px"></i><i style="display:block;background:var(--down);height:${x.s / vm * 60}px"></i></div>`).join("");
+  const kr = s.kraken || {};
+  $("krpx").innerHTML = kr.px == null ? "–" : `${fmt(kr.px, s.px)} <span class="dim">(${s.px ? (kr.px - s.px >= 0 ? "+" : "") + fmt(kr.px - s.px, s.px) : ""})</span>`;
+  $("krf").innerHTML = kr.share == null ? "–" : `<span class="${ud(kr.share)}">${pct(kr.share)} bought</span> <span class="dim">${usd(kr.buy_usd)} / ${usd(kr.sell_usd)}</span>`;
+  $("big").innerHTML = (s.big || []).map(x => `<div class="mono"><span class="${x.side === "BUY" ? "up" : "down"}">${x.side}</span> ${usd(x.usd)} @ ${fmt(x.px, s.px)} <span class="dim">${ago(x.t)} ago</span></div>`).join("") || `<div class="dim">none in the last 15 min</div>`;
+  // trend + levels
+  const T = s.chart || {}, tw = r => !r ? "–" : `<span class="${r.trend === "bullish" ? "up" : r.trend === "bearish" ? "down" : "dim"}">${r.trend === "bullish" ? "▲ bullish" : r.trend === "bearish" ? "▼ bearish" : "↔ mixed"}</span>`;
+  $("trend").innerHTML = `<div class="row"><span>4h</span><b>${tw(T["4h"])}</b></div><div class="dim" style="font-size:11px">${esc((T["4h"] || {}).txt || "")}</div>`
+    + `<div class="row"><span>1h</span><b>${tw(T["1h"])}</b></div><div class="dim" style="font-size:11px">${esc((T["1h"] || {}).txt || "")}</div>`;
+  const L = s.levels || {};
+  $("levels").innerHTML = `<div class="row"><span>Swing low / high (1m)</span><b>${fmt(L.swl, s.px)} / ${fmt(L.swh, s.px)}</b></div>`
+    + (L.sweep ? `<div class="warn">${L.sweep > 0 ? "Swept the lows and reclaimed" : "Swept the highs and rejected"} (last 15 min)</div>` : "")
+    + (L.boxes || []).slice(-6).map(x => `<div class="mono" style="font-size:12px"><span class="${x.dir > 0 ? "up" : "down"}">${x.tf} ${x.kind} ${x.dir > 0 ? "support" : "resistance"}</span> ${fmt(x.lo, s.px)}–${fmt(x.hi, s.px)}</div>`).join("");
+  $("feed").innerHTML = (s.feed || []).map(x => `<div><span class="dim">${new Date(x.t * 1000).toLocaleTimeString()}</span> ${esc(x.title)}</div>`).join("") || `<div class="dim">${s.bot_on ? "no pushes in the last 30 min" : "not connected"}</div>`;
+  drawLines(s);
+  // per-window history
+  if (s.tk) {
+    if (curTk[coin] !== s.tk) { curTk[coin] = s.tk; hist[coin] = []; }
+    const t = Math.floor(s.now), H = hist[coin];
+    if (!H.length || H[H.length - 1].t < t) H.push({t, f: s.p_fair, k: s.kmid, p: s.proj ? s.proj.p_up : null});
+    const ser = k => H.filter(x => x[k] != null).map(x => ({time: x.t, value: x[k] * 100}));
+    pF.setData(ser("f")); pK.setData(ser("k")); pP.setData(ser("p"));
+  }
+  const errs = [s.err].filter(Boolean);
+  $("status").innerHTML = `updated ${new Date().toLocaleTimeString()} · read-only, public data` + (errs.length ? ` · <span class="warn">${esc(errs.join(" · "))}</span>` : "");
+}
+
+function clock() {
+  if (!S || !S.t1) return;
+  const l = Math.max(0, S.t1 - Date.now() / 1000), m = Math.floor(l / 60), s = Math.floor(l % 60);
+  $("clock").textContent = `${m}:${String(s).padStart(2, "0")}`; $("clock").className = l < 180 ? "warn" : "";
+}
+
+async function poll() {
+  try {
+    const r = await fetch(`/api/state?coin=${coin}`); const s = await r.json();
+    if (s.coin === coin) { S = s; render(s); tabs(); lastOk = Date.now(); }
+  } catch (e) { if (Date.now() - lastOk > 5000) $("status").innerHTML = `<span class="warn">can't reach the dashboard server — is live.py still running?</span>`; }
+}
+tabs(); candles(true); poll();
+setInterval(poll, 1000); setInterval(() => candles(false), 15000); setInterval(clock, 250);
+</script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+"""CI smoke test for the live dashboard: run the collectors ~60 s against the real public feeds, then print what the page
+would show. Run by the kcrypto-research workflow (script=dashboard/check.py). Prints no topic names."""
+import json, os, sys, threading, time, urllib.request
+if os.getenv("KC_NTFY_TOPIC") and not os.getenv("NTFY_TOPICS"): os.environ["NTFY_TOPICS"] = os.environ["KC_NTFY_TOPIC"]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import live
+from http.server import ThreadingHTTPServer
+
+live.start()
+srv = ThreadingHTTPServer(("127.0.0.1", 8090), live.Handler); threading.Thread(target=srv.serve_forever, daemon=True).start()
+time.sleep(int(os.getenv("CHECK_SECS", 75)))
+page = urllib.request.urlopen("http://127.0.0.1:8090/").read()
+print("page bytes", len(page), "| bot topic set:", bool(live.TOPICS))
+for c in live.COINS:
+    s = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/state?coin={c}").read())
+    cd = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/candles?coin={c}").read())
+    b = s.get("book") or {}; kb = s.get("kbook") or {}
+    print(f"\n== {c}: px {s.get('px')} tk {s.get('tk')} strike {s.get('strike')} tl {s.get('tl') and round(s['tl'], 2)} z {s.get('z') and round(s['z'], 2)}"
+          f" p_fair {s.get('p_fair') and round(s['p_fair'], 3)} kmid {s.get('kmid')} candles {len(cd)} err {s.get('err')!r}")
+    print("   proj", {k: round(v, 4) for k, v in (s.get("proj") or {}).items()}, "| lock", s.get("lock"))
+    print("   kalshi book yb/ya", kb.get("yb"), kb.get("ya"), "levels", len(kb.get("yes") or []), len(kb.get("no") or []), "| kflow", s.get("kflow"))
+    print("   cb book step", b.get("step"), "imb", b.get("imb") and round(b["imb"], 3), "bids", (b.get("bids") or [])[:2], "asks", (b.get("asks") or [])[:2],
+          "fake", b.get("fake_buy"), b.get("fake_sell"))
+    f1, f5 = s.get("flow1") or {}, s.get("flow5") or {}
+    print("   flow1", f1.get("share") and round(f1["share"], 3), f1.get("n"), "flow5", f5.get("share") and round(f5["share"], 3), f5.get("n"),
+          "big", len(s.get("big") or []), "| kraken", {k: (round(v, 4) if isinstance(v, float) else v) for k, v in (s.get("kraken") or {}).items()})
+    print("   chart", {k: v.get("trend") for k, v in (s.get("chart") or {}).items()}, "| levels", {k: v for k, v in (s.get("levels") or {}).items() if k != "boxes"},
+          "boxes", len((s.get("levels") or {}).get("boxes") or []))
+    print("   bot", s.get("bot"), "| consistency", s.get("consistency"))
+    if c == "BTC":
+        os.makedirs("/tmp/dash", exist_ok=True); json.dump(dict(state=s, candles=cd), open("/tmp/dash/btc.json", "w"))
+        print("STATEJSON " + json.dumps(dict(state=s, candles=cd[-90:]), default=float))
+print("\nfeed", len(s.get("feed") or []), "pushes seen; last titles:", [x["title"][:60] for x in (s.get("feed") or [])[:3]])
+print("DASHCHECK OK")
