@@ -9,6 +9,11 @@ if not exist "dashboard\live.py" (
   pause
   exit /b
 )
+REM close an older dashboard that is still running (it would keep showing the old page)
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr /r /c:":8090 .*LISTENING"') do (
+  echo Closing an older dashboard that was still running...
+  taskkill /PID %%p /F >nul 2>&1
+)
 set PY=python
 where py >nul 2>nul && set PY=py
 echo Checking Python packages (first run takes a minute)...

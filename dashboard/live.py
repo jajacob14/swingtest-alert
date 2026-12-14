@@ -21,6 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
+VERSION = "2026-12-14 · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
@@ -60,7 +61,7 @@ LOCK_Z, LOCK_LO, LOCK_HI, LOCK_TL = 2.5, 0.80, 0.97, (3.0, 8.0)        # same as
 LAG_MIN = float(os.getenv("LAG_MIN", 0.10))                             # ⏱ lag: a side priced this far under its fair value
 LAG_AGE = 240                                                           # use the bot's model % for up to 4 min after its push
 LAG_SIDES = os.getenv("LAG_SIDES", "DOWN")                               # only DOWN lags paid in both halves (UP lost in older days)
-LAG_NOTE = "tested 6 days: DOWN lags won 60-64% at 51-52¢, +13% to +18%/$ (both halves)"
+LAG_NOTE = "tested 6 days (DOWN, 4-8 min left, 40-70¢): 68% right at ~53¢, +25%/$ (both halves)"
 
 
 def _proj(d):
@@ -565,6 +566,7 @@ def summary(c, now=None):
         out["lock"] = dict(side="UP" if up else "DOWN", ask=ask, z=abs(out["z"]), met=ok_t and ok_z and ok_p, checks=dict(z=ok_z, time=ok_t, price=ok_p))
     bc = BOT["last"].get(c)
     if bc and m and bc["t"] >= m["t0"] - 5: out["bot"] = bc
+    if m: out["eng_call"] = next(({"side": y["side"], "ask": y["ask"]} for y in ENG_CALLS if y["c"] == c and y["t1"] == int(m["t1"])), None)
     lag(c, out, now)
     if m:                                                                   # round log: what changed this round
         st = s.setdefault("evs", {})
@@ -996,7 +998,7 @@ class Handler(BaseHTTPRequestHandler):
                 g = GROUP[c]; st["tabs"] = [summary(k, now) for k in (COINS if g == "crypto" else COMMS)]
                 for x in st["tabs"]: x.pop("kbook", None)
                 st.update(group=g, feed=[x for x in BOT["feed"] if x.get("group") == g][:15], bot_ok=BOT["ok"], bot_on=topic_on(c), bot_err=BOT["err"], now=now,
-                          lag_min=LAG_MIN, lag_note=LAG_NOTE, groups={k: dict(on=k in BOT["topics"]) for k in TOPIC_FILE})
+                          lag_min=LAG_MIN, lag_note=LAG_NOTE, version=VERSION, groups={k: dict(on=k in BOT["topics"]) for k in TOPIC_FILE})
                 return self.send(json.dumps(st, default=float))
             if u.path == "/api/candles": return self.send(json.dumps(candles_json(self.coin(q))))
             return self.send("not found", "text/plain", 404)
@@ -1033,8 +1035,15 @@ def lan_ip():
 
 
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", 8090)); ipad = "--ipad" in sys.argv; start()
-    print(f"\nKalshi live dashboard is running (read-only, public data). Leave this window open.\n  On this computer: http://localhost:{port}")
+    port = int(os.getenv("PORT", 8090)); ipad = "--ipad" in sys.argv
+    try: srv = ThreadingHTTPServer(("0.0.0.0" if ipad else "127.0.0.1", port), Handler)
+    except OSError:
+        print(f"\nPort {port} is already in use: an OLDER dashboard window is probably still open.\n"
+              "Close every other black dashboard window (or restart the computer), then double-click start_dashboard again.\n", flush=True)
+        sys.exit(1)
+    start()
+    print(f"\nVersion {VERSION}")
+    print(f"Kalshi live dashboard is running (read-only, public data). Leave this window open.\n  On this computer: http://localhost:{port}")
     if ipad: print(f"  On your iPad (same Wi-Fi): http://{lan_ip() or '<this computer IP>'}:{port}\n  If Windows asks about the firewall, allow it on Private networks.")
     print(flush=True)
-    ThreadingHTTPServer(("0.0.0.0" if ipad else "127.0.0.1", port), Handler).serve_forever()
+    srv.serve_forever()

@@ -173,7 +173,7 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
         <div class="t"><b id="clock">--:--</b><span>TO CLOSE</span></div></div>
       <div style="min-width:0">
         <div class="round">ROUND <b id="tk">—</b> · MINUTE <b id="minute">—</b> / 15</div>
-        <div class="word STAY" id="word">STAY<br>OUT</div>
+        <div class="word STAY" id="word">NO CALL<br>YET</div>
         <div class="chips" id="chips"></div>
         <div id="lagbox"></div>
         <div id="vtopic"></div>
@@ -342,11 +342,11 @@ const cls = side => side === "UP" ? "up" : side === "DOWN" ? "dn" : "grey";
 function tabs() {
   const T = (S && S.group === group && S.tabs) || GROUPS[group].map(c => ({coin: c}));
   $("tabs").innerHTML = T.map(x => {
-    const bk = x.bot && ["CALL","HOLDING","LOCK","FLIPPED"].includes(x.bot.kind) ? x.bot : null;
-    const v = bk && bk.side ? bk.side : (x.lock && x.lock.met) ? x.lock.side : (x.lag && x.lag.on) ? x.lag.side : null;
-    const icon = (bk ? {CALL: "⭐", HOLDING: "🔒", LOCK: "🔐", FLIPPED: "🚨"}[bk.kind] : "") + (x.lock && x.lock.met ? "🔐" : "") + (x.lag && x.lag.on ? "⏱" : "");
+    const ec = x.eng_call;                                  // the engine's call for this window: once made it stays until the close
+    const v = ec ? ec.side : null;
+    const icon = ec ? "🔒" : "";
     const d = x.dist == null ? `<span class="dim">waiting…</span>` : `<span class="${x.dist >= 0 ? "up" : "dn"}">${x.dist >= 0 ? "▲" : "▼"} ${sgn(x.dist, a => fmt(a, x.px))} (${sgn(x.dist_pct, a => a.toFixed(2))}%)</span>`;
-    return `<div class="tab ${x.coin === coin ? "on" : ""}" data-c="${esc(x.coin)}"><div class="r1"><span>${esc(x.coin)} ${icon}</span><span class="v ${v || ""}">${v || "OUT"}</span></div>
+    return `<div class="tab ${x.coin === coin ? "on" : ""}" data-c="${esc(x.coin)}"><div class="r1"><span>${esc(x.coin)} ${icon}</span><span class="v ${v || ""}">${v || "—"}</span></div>
       <div class="r2">${x.closed ? '<span class="am">closed · break</span>' : d}</div><div class="r3">${x.px != null ? fmt(x.px) : ""}${x.kmid != null ? " · UP " + c0(x.kmid) : ""}${x.tl != null ? " · " + Math.max(0, x.tl).toFixed(1) + "m" : ""}</div></div>`;
   }).join("");
   document.querySelectorAll(".tab").forEach(el => el.onclick = () => {
@@ -561,7 +561,7 @@ function render(s) {
     const ser = k => H.filter(x => x[k] != null).map(x => ({time: x.t, value: x[k] * 100}));
     pF.setData(ser("f")); pK.setData(ser("k")); pP.setData(ser("p"));
   }
-  $("status").innerHTML = `${new Date().toLocaleTimeString()} · read-only · public data` + (s.err ? ` · <span class="am">${esc(s.err)}</span>` : "");
+  $("status").innerHTML = `${new Date().toLocaleTimeString()}` + (s.version ? ` · v ${esc(s.version.split(" · ")[0])}` : " · OLD VERSION: run update_dashboard") + (s.err ? ` · <span class="am">${esc(s.err)}</span>` : "");
 }
 
 async function saveTopic(t) {
