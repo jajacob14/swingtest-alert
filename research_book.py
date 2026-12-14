@@ -94,12 +94,14 @@ for nm, ok in (("top-of-book size  (imb > .55 / < .45)", (G.f_imb > .55, G.f_imb
 print("\nB. logistic P(UP) from Kalshi mid + book (fit older half, test newer half)")
 lg = lambda p: np.log(np.clip(p, .02, .98) / (1 - np.clip(p, .02, .98)))
 def feats(d):
+    return np.nan_to_num(_feats(d), nan=0.0)
+def _feats(d):
     return np.column_stack([lg(d.mid), d.imb.fillna(.5) - .5, d.imb60.fillna(.5) - .5, d.dm30 * 10, d.dm60 * 10, d.dm120 * 10,
                             np.tanh(d.ds60.fillna(0) / 10), np.tanh(d.ds180.fillna(0) / 20), d.spr * 10, lg(d.mid) * (10 - d.tl) / 10])
 NAMES = ["logit_mid", "imb", "imb60", "dm30", "dm60", "dm120", "ds60", "ds180", "spr", "logit_mid_x_late"]
 O, N = S[S.half == "older"], S[S.half == "newer"]
-lr = LogisticRegression(C=1.0, max_iter=2000).fit(feats(O), O.res)
-base = LogisticRegression(C=1.0, max_iter=2000).fit(feats(O)[:, [0, 9]], O.res)
+lr = LogisticRegression(max_iter=2000).fit(feats(O), O.res)
+base = LogisticRegression(max_iter=2000).fit(feats(O)[:, [0, 9]], O.res)
 pu, pb_ = lr.predict_proba(feats(N))[:, 1], base.predict_proba(feats(N)[:, [0, 9]])[:, 1]
 ll = lambda p, y: -np.mean(y * np.log(np.clip(p, 1e-4, 1)) + (1 - y) * np.log(np.clip(1 - p, 1e-4, 1)))
 print(f"  newer-half log-loss: Kalshi mid alone {ll(N.mid.clip(.01, .99).values, N.res.values):.4f} · mid+time {ll(pb_, N.res.values):.4f} · "
@@ -128,7 +130,7 @@ for e in (0.02, 0.04, 0.06, 0.08, 0.10):
 
 print("\nC. same, but the model refit with the older half only for 4-8 min left (the call window)")
 O8, N8 = O[(O.tl >= 4) & (O.tl <= 8)], N[(N.tl >= 4) & (N.tl <= 8)]
-lr8 = LogisticRegression(C=1.0, max_iter=2000).fit(feats(O8), O8.res); N8 = N8.assign(pu=lr8.predict_proba(feats(N8))[:, 1])
+lr8 = LogisticRegression(max_iter=2000).fit(feats(O8), O8.res); N8 = N8.assign(pu=lr8.predict_proba(feats(N8))[:, 1])
 for e in (0.03, 0.05, 0.08):
     for minp in (0.0, 0.70):
         r = trade(N8, e, minp, tlr=(4, 8))
