@@ -1273,8 +1273,6 @@ CALL_STABLE = E("KW_CALL_STABLE", 0) == 1   # 1 = also require ≥ CALL_T a minu
 # calls were bought above 90¢, 2 in 3 with under 8 min left; walk-forward: no gate = ~88¢ avg, ~87% right, same −2% per $).
 EARLY = E("KW_EARLY", 1 if CRYPTO else 0) == 1
 CALL_MAXP = E("KW_CALL_MAXP", 0.90 if EARLY else 0.99)   # price cap on a call (0.90 = skip calls that are already too expensive)
-try: call_guard(time.time())          # bands are known from the first loop, not only after the first close
-except Exception as e: print("call_guard:", e, flush=True)
 # 2026-12-05 (user: make the crypto bot read like oilalerts, call earlier, push live changes): crypto runs "oil style" —
 # every ⭐ call is its own push the minute a coin reaches the bar, each open call gets live ⚠️/🚨/✅ updates, results
 # come as their own W/L push right after the close, and the opening card is the skip list / in play.
@@ -4259,6 +4257,10 @@ def selftest():
     _ROWS["GOLD"] = toy.iloc[:4].to_dict("records"); lw = low_live(R, "GOLD"); assert lw and 0 < lw["p"] < 1, "cheap-spike live path"
     q = dict(bid=0.6, ask=0.62, tl=10, t1=now + 600, low=lw); board(Live(Meta(), {}), R, {"GOLD": (0.7, 0.61, q, "+$0")}, now + 600)
     print(summary(R)); print("selftest passed")
+
+
+try: call_guard(time.time())          # bands are known from the first loop, not only after the first close (runs after every def: it needs chart_keys)
+except Exception as e: print("call_guard:", e, flush=True)
 
 
 if __name__ == "__main__":

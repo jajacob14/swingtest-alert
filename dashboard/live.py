@@ -30,6 +30,8 @@ COINS = {c: dict(cb=f"{c}-USD", kr=KR.get(c, f"{c}USD"), k=f"KX{c}15M", big=floa
          for c in ("BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR")}
 FIVE = ("BTC", "ETH", "SOL", "XRP", "DOGE")                              # the 5-coin bot; the other 4 come from crypto9
 LOCK_Z, LOCK_LO, LOCK_HI, LOCK_TL = 2.5, 0.80, 0.97, (3.0, 8.0)        # same as kalshi_whale.py
+LAG_MIN = float(os.getenv("LAG_MIN", 0.10))                             # ⏱ lag: a side priced this far under its fair value
+LAG_NOTE = "not yet backtested"
 
 
 def _proj(d):
@@ -37,7 +39,7 @@ def _proj(d):
     except Exception: return {}
 PROJ = {"kcrypto": _proj("kcrypto"), "kcrypto9": _proj("kcrypto9")}
 S = {c: dict(px=None, px_t=0, ticks=deque(maxlen=1200), book=None, walls={}, pulls=deque(maxlen=60), trades=deque(maxlen=20000), seen=set(),
-             kr=deque(maxlen=3000), kr_last=None, mk=None, kbook=None, ktr=deque(maxlen=600), candles=None, chart=None, boxes=None, err="")
+             kr=deque(maxlen=3000), kr_last=None, mk=None, kbook=None, kh=deque(maxlen=600), lag0=None, ktr=deque(maxlen=600), candles=None, chart=None, boxes=None, err="")
      for c in COINS}
 BOT = dict(feed=deque(maxlen=80), last={}, ok=False, err="", topic=None, gen=0)
 FOCUS = {}                                                                # coin -> last time a page showed it (fast refresh)
@@ -199,6 +201,8 @@ def k_book(c):
         return [(float(p) / 100, float(q)) for p, q in (ob.get(k) or [])]
     y, n = sorted(lv("yes"), reverse=True), sorted(lv("no"), reverse=True)
     S[c]["kbook"] = dict(t=time.time(), tk=m["tk"], yb=y[0][0] if y else None, ya=round(1 - n[0][0], 4) if n else None, yes=y[:6], no=n[:6])
+    kb = S[c]["kbook"]
+    if kb["yb"] is not None and kb["ya"] is not None: S[c]["kh"].append((kb["t"], m["tk"], (kb["yb"] + kb["ya"]) / 2))
 
 
 def k_trades(c):
@@ -302,7 +306,31 @@ def summary(c, now=None):
         out["lock"] = dict(side="UP" if up else "DOWN", ask=ask, z=abs(out["z"]), met=ok_t and ok_z and ok_p, checks=dict(z=ok_z, time=ok_t, price=ok_p))
     bc = BOT["last"].get(c)
     if bc and m and bc["t"] >= m["t0"] - 5: out["bot"] = bc
+    lag(c, out, now)
     return out
+
+
+def lag(c, out, now):
+    """⏱ LAG: Kalshi still prices a side cheaper than the coin's own price says it's worth (Kalshi hasn't caught up yet).
+    discount = fair chance for the side (price + volatility, the 🔐 math) − Kalshi's ask for it."""
+    s = S[c]; kb = out.get("kbook")
+    if "p_fair" not in out or not kb or kb.get("ya") is None or kb.get("yb") is None or not (1.0 <= out["tl"] <= 14.5): s["lag0"] = None; return
+    du, dd = out["p_fair"] - kb["ya"], kb["yb"] - out["p_fair"]; up = du >= dd
+    side, disc, ask = ("UP", du, kb["ya"]) if up else ("DOWN", dd, 1 - kb["yb"])
+    sg = 1 if up else -1; r = dict(side=side, disc=disc, ask=ask, fair=out["p_fair"] if up else 1 - out["p_fair"], on=disc >= LAG_MIN and 0.03 <= ask <= 0.97)
+    old = [p for t, p in s["ticks"] if now - 35 <= t <= now - 25]                           # the coin ~30 s ago
+    if old and s["px"] and out.get("sigma_usd"):
+        sv = out["sigma_usd"] / s["px"] / math.sqrt(max(out["tl"] - 0.5, 0.25))
+        r["spot30"] = math.log(s["px"] / old[0]) / (sv * math.sqrt(0.5)) * sg               # σ units, + = toward the side
+    kh = [x for x in s["kh"] if x[1] == out.get("tk") and now - 35 <= x[0] <= now - 25]
+    if kh and "kmid" in out: r["k30"] = (out["kmid"] - kh[0][2]) * sg                     # how far Kalshi followed (¢ toward the side)
+    if r["on"]:
+        if not s["lag0"] or s["lag0"][0] != side or s["lag0"][2] != out.get("tk"): s["lag0"] = (side, now, out.get("tk"))
+        r["since"] = now - s["lag0"][1]
+    else: s["lag0"] = None
+    bc = out.get("bot")
+    if bc and bc.get("side"): r["bot"] = "same" if bc["side"] == side else "against"
+    out["lag"] = r
 
 
 def state(c):
@@ -390,7 +418,7 @@ class Handler(BaseHTTPRequestHandler):
                 c = self.coin(q); FOCUS[c] = time.time(); st = state(c); now = time.time()
                 st["tabs"] = [summary(k, now) for k in COINS]
                 for x in st["tabs"]: x.pop("kbook", None)
-                st.update(feed=list(BOT["feed"])[:15], bot_ok=BOT["ok"], bot_on=bool(BOT["topic"]), bot_err=BOT["err"], now=now)
+                st.update(feed=list(BOT["feed"])[:15], bot_ok=BOT["ok"], bot_on=bool(BOT["topic"]), bot_err=BOT["err"], now=now, lag_min=LAG_MIN, lag_note=LAG_NOTE)
                 return self.send(json.dumps(st, default=float))
             if u.path == "/api/candles": return self.send(json.dumps(candles_json(self.coin(q))))
             return self.send("not found", "text/plain", 404)

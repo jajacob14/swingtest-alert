@@ -64,7 +64,8 @@ X = pd.DataFrame(dict(tk=kd.ticker, c=kd.c, ts=kd.ts, tl=kd.tl, side=side, disc=
                       won=((kd.up == 1) == (side > 0)).astype(float)))
 X = X[(X.px >= 0.03) & (X.px <= 0.97)]; X["day"] = pd.to_datetime(X.ts, unit="s").dt.date
 outcome = kd.groupby("ticker").agg(up=("up", "last"), strike=("strike", "last"), cl=("cl", "last"))
-ssv = kd[["ticker", "ts", "ssv"]].rename(columns={"ticker": "tk"})
+ssv = kd[["ticker", "ts", "ssv"]].rename(columns={"ticker": "tk"}); ssv["tk"] = ssv.tk.astype(str); ssv["ts"] = ssv.ts.astype(float)
+outcome.index = outcome.index.astype(str)
 report(X, f"A · {K.PROFILE} minute logs (spot can be a minute stale)")
 
 # ---------------- B. 2-second tick log ----------------
@@ -72,8 +73,8 @@ p = f"{K.DATA}/ticks.csv.gz"
 d = K.read_gz(p) if os.path.exists(p) else pd.DataFrame()
 if len(d):
     for c in ("ts", "yb", "ya", "spot"): d[c] = pd.to_numeric(d[c], errors="coerce")
-    d = d.dropna(subset=["ts", "yb", "ya", "spot"]).sort_values("ts")
-    d = d.merge(outcome, left_on="tk", right_index=True, how="inner")
+    d = d.dropna(subset=["ts", "yb", "ya", "spot"]).sort_values("ts"); d["tk"] = d.tk.astype(str)
+    d["ts"] = d.ts.astype(float); d = d.merge(outcome, left_on="tk", right_index=True, how="inner").sort_values("ts")
     d = pd.merge_asof(d, ssv.sort_values("ts"), on="ts", by="tk", direction="backward", tolerance=180).dropna(subset=["ssv"])
     d["tl"] = (d.cl - d.ts) / 60; d = d[(d.tl >= 1) & (d.tl <= 14.5)].sort_values(["tk", "ts"]).copy()
     z = np.log(d.spot / d.strike) / (d.ssv.clip(lower=1e-5) * np.sqrt((d.tl - 0.5).clip(lower=0.25)))
