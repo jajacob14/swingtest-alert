@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-14.4 · grading fix · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-14.5 · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
@@ -742,8 +742,9 @@ def eng_grade(c):
     """Grade engine calls from Kalshi's final yes/no only. Re-checks every call still in Kalshi's list (last ~6 h), so a
     grade written by the old code before Kalshi had decided gets corrected, and stores the proof (settle price vs target)."""
     st = {int(r["t1"]): r for r in S[c].get("settled") or []}; ch = False
+    bytk = {r["tk"]: r for r in S[c].get("settled") or [] if r.get("tk")}
     for x in ENG_CALLS:
-        r = st.get(int(x["t1"])) if x["c"] == c else None
+        r = (bytk.get(x.get("tk")) or st.get(int(x["t1"]))) if x["c"] == c else None   # the exact Kalshi market the call was made on
         if not r: continue
         res = "WIN" if r["up"] == (x["side"] == "UP") else "LOSS"
         if x.get("result") != res:

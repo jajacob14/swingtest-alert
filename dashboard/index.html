@@ -291,7 +291,7 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
 
   <section class="pnl">
     <div class="ph"><b>Call log</b><span class="lt"><button id="lgE" class="on" onclick="setLog('E')">ENGINE</button><button id="lgB" onclick="setLog('B')">OLD BOT</button></span><i class="rec" id="rec"></i></div>
-    <div class="scroll"><table class="log"><thead><tr><th>Round</th><th>Call</th><th>Branch</th><th>Ask</th><th>Peak</th><th>Min</th><th>Result</th></tr></thead><tbody id="calls"></tbody></table></div>
+    <div class="scroll"><table class="log"><thead><tr><th>Window</th><th>Call</th><th>Branch</th><th>Ask</th><th>Peak</th><th>Min</th><th>Result</th></tr></thead><tbody id="calls"></tbody></table></div>
     <div class="foot">The bot's ⭐ calls, 🔐 locks, 🚨 flips and ⏱ lags from your ntfy channel (last 12 h, then live). Peak = the best price you could have sold at after the call (TP90 = it reached 90¢). Result = how Kalshi settled.</div>
   </section>
 
@@ -429,7 +429,7 @@ function render(s) {
   const chips = [];
   (V.fired || []).filter(f => f !== "HOLD").forEach(f => chips.push(`<span class="chip ${f === "TREND" ? "" : "f-" + side}">${esc(f)}</span>`));
   const EG = s.eng || {};
-  if (V.called_min) chips.push(`<span class="chip lk">● called min ${V.called_min} · final, never switches</span>`);
+  if (V.called_min) chips.push(`<span class="chip lk">● ${esc(coin)} ${s.t1 ? fmtT(s.t1 - 900) + "–" + fmtT(s.t1) + " window" : ""} · called min ${V.called_min} · final</span>`);
   else if (!side && EG.lean) chips.push(`<span class="chip lean">${esc(EG.lean_branch || "")} → ${esc(EG.lean)}${(EG.blocked || []).length ? " · blocked" : " · waiting for the call window"}</span>`);
   else if (!side && LN) chips.push(`<span class="chip lean">live lean ${esc(LN.side)} ${(LN.p * 100).toFixed(0)}% · ${esc(LN.strength)}${LN.agree ? "" : " · signals split"} · not a bot call</span>`);
   else if (!side) chips.push(`<span class="chip">no branch fired</span>`);
@@ -539,7 +539,7 @@ function render(s) {
   $("lgE").className = logSrc === "E" ? "on" : ""; $("lgB").className = logSrc === "B" ? "on" : "";
   const CL = logSrc === "E" ? (s.eng_calls || []).map(x => Object.assign({}, x, {branch: x.branch})) : (s.calls || []);
   $("calls").innerHTML = CL.map(x => {
-    const rd = x.tk ? x.tk.split("-").slice(1).join("-") : fmtT(x.t1);
+    const rd = fmtT(x.t1 - 900) + "–" + fmtT(x.t1);
     const tp = x.peak != null && x.peak >= .9;
     const res = x.result === "WIN" ? `<span class="pill w">WIN${tp ? " TP90" : ""}</span>` : x.result === "LOSS" ? `<span class="pill l">LOSS${tp ? " · TP90 HIT" : ""}</span>` : `<span class="pill o">${x.t1 > Date.now() / 1000 ? "OPEN" : "SETTLING"}</span>`;
     const prf = x.went ? `<div class="dim" style="font-size:10px">went ${esc(x.went)}${x.settle != null && x.target != null ? ` · settled ${fmt(x.settle)} vs ${fmt(x.target)}` : ""}${x.regraded ? ` · corrected (${esc(x.regraded)})` : ""}</div>` : "";
