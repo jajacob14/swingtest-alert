@@ -140,7 +140,7 @@ for e in (0.03, 0.05, 0.08):
 print("\nD. tested LAG calls (bot model DOWN ≥10¢ over ask, 4-8 min, 40-70¢) split by the book at that moment")
 L = q.dropna(subset=["p", "px", "up", "won", "tl"]).copy()
 L = L[(L.up == 0) & (L.tl >= 4) & (L.tl <= 8) & (L.px >= .40) & (L.px <= .70) & ((1 - L.p) - L.px >= K.LAG_MIN)]
-L = L.sort_values("t").groupby("tk").head(1).astype({"t": float})
+L = L.sort_values("t").groupby("tk").head(1).astype({"t": float}).drop(columns=["mid"])
 if len(L):
     m = pd.merge_asof(L.sort_values("t").rename(columns={"t": "ts"}), T[["tk", "ts", "imb", "imb60", "mid", "spot"]].sort_values("ts"),
                       on="ts", by="tk", tolerance=12, direction="backward")
