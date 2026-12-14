@@ -41,7 +41,7 @@ def coinbase_candles(prod, t0, t1, g=3600):
             time.sleep(1 + k)
         a = b + g; time.sleep(0.15)
     d = pd.DataFrame(rows, columns=["ts", "l", "h", "o", "c", "v"]) if rows else pd.DataFrame(columns=["ts", "l", "h", "o", "c", "v"])
-    return d[["ts", "o", "h", "l", "c"]].astype(float).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
+    return d[["ts", "o", "h", "l", "c", "v"]].astype(float).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
 
 
 def hourly_yahoo(sym, days=720):
@@ -61,14 +61,16 @@ def yahoo_bars(sym, interval="5m", days=59):
     d = yf.Ticker(sym).history(period=f"{days}d", interval=interval, auto_adjust=False, prepost=True)
     if d is None or not len(d): return pd.DataFrame(columns=["ts", "o", "h", "l", "c"])
     d = d.rename(columns=str.lower); ts = (d.index.tz_convert("UTC") - pd.Timestamp(0, tz="UTC")).total_seconds().values
-    out = pd.DataFrame(dict(ts=ts, o=d.open.values, h=d.high.values, l=d.low.values, c=d.close.values))
+    out = pd.DataFrame(dict(ts=ts, o=d.open.values, h=d.high.values, l=d.low.values, c=d.close.values, v=d.volume.values if "volume" in d else 0.0))
     return out.dropna().astype(float).drop_duplicates("ts").sort_values("ts").reset_index(drop=True)
 
 
 def resample(d, g):
     """Aggregate candles into g-second candles (aligned to the epoch: 5m/15m line up with Kalshi's windows)."""
     k = (d.ts.astype("int64") // g * g); x = d.assign(k=k.values).groupby("k")
-    out = pd.DataFrame(dict(o=x.o.first(), h=x.h.max(), l=x.l.min(), c=x.c.last())).rename_axis("ts").reset_index()
+    cols = dict(o=x.o.first(), h=x.h.max(), l=x.l.min(), c=x.c.last())
+    if "v" in d: cols["v"] = x.v.sum()
+    out = pd.DataFrame(cols).rename_axis("ts").reset_index()
     out["ts"] = out.ts.astype(float); return out
 
 
@@ -263,3 +265,30 @@ def line_read(snap, t, t_end, px, strike, up):
     return dict(line="broken" if broken else "touching" if touch else "above it" if up else "below it",
                 hold="line beyond the target at the close" if (end_v - strike) * s > 0 else "line crosses the target before the close",
                 slope=("rising" if slope > 0 else "falling") + (" (with the leader)" if slope * s > 0 else " (against the leader)"))
+
+
+# ---------------- 🎯 close projection: where the price ends at the window's close (research_project.py fits it) ----------------
+PFEAT = ("r1", "r3", "r5", "r15", "r60", "jump", "vr", "volr", "turn", "tr4", "tr1", "boxb", "sweep", "lsup", "lres")
+
+
+def proj_feats(d, t, t0, sv_n=60):
+    """Features at time t from 1-candle data d (ts=open, o,h,l,c[,v]) using candles CLOSED by t; t0 = window start.
+    Returns are in σ units (σ = per-candle volatility over the last sv_n candles × √k)."""
+    ts = d.ts.to_numpy(float); g = float(np.median(np.diff(ts[-50:]))) if len(ts) > 2 else 60.0
+    i = int(np.searchsorted(ts + g, t, side="right")) - 1
+    if i < sv_n + 60: return None
+    c = d.c.to_numpy(float); lr = np.diff(np.log(c[i - sv_n - 60:i + 1])); sv = float(np.std(lr[-sv_n:])) or 1e-6
+    f = {"sv": sv, "g": g, "px": float(c[i])}
+    for k, nm in ((1, "r1"), (3, "r3"), (5, "r5"), (15, "r15"), (60, "r60")):
+        kk = max(1, int(round(k * 60 / g))) if g < 300 or k >= 5 else None
+        f[nm] = float(np.log(c[i] / c[i - kk]) / (sv * np.sqrt(kk))) if kk and i - kk >= 0 else 0.0
+    w = lr[-int(max(1, 900 / g)):]; f["jump"] = float(np.max(np.abs(w)) / sv) if len(w) else 0.0
+    f["jump"] *= float(np.sign(w[np.argmax(np.abs(w))])) if len(w) else 0.0        # signed: size and direction of the biggest jump
+    f["vr"] = float(np.std(lr[-int(max(2, 900 / g)):]) / sv) - 1.0                  # recent vol vs normal
+    if "v" in d and d.v.notna().any():
+        v = d.v.to_numpy(float); a = v[max(0, i - 4):i + 1].mean(); b = v[max(0, i - 60):i + 1].mean() or 1.0
+        f["volr"] = float(np.log((a + 1e-9) / (b + 1e-9))) * np.sign(f["r5"])     # volume surge in the move's direction
+    else: f["volr"] = 0.0
+    j0 = int(np.searchsorted(ts, t0))                                                # turn of the candle: the window's first candle
+    f["turn"] = float(np.log(c[j0] / d.o.to_numpy(float)[j0]) / sv) if 0 <= j0 <= i else 0.0
+    return f
