@@ -116,6 +116,11 @@ for tf in ("4h", "1h"):
 trade(W["4h_sofar"].map({"green so far": 1, "red so far": -1}).fillna(0), "4h candle so far", 12)
 trade(W["both"].map({"4h+1h both bullish": 1, "4h+1h both bearish": -1}).fillna(0), "4h+1h aligned", 12)
 trade(W["4h_rsiz"].map({"≤30 oversold": 1, "≥70 overbought": -1}).fillna(0), "4h RSI fade (buy oversold, sell overbought)", 12)
+P("  -- the opposite way (fade the chart: the two reads that passed in crypto were contrarian) --")
+for t in (12, 9):
+    trade(-np.sign(W["4h_lean"].where(W["4h_lean"] >= 2, 0)), "fade a bullish 4h lean (buy DOWN)", t)
+    trade(W["first_after_4h"].map({"first window after a 4h close: green": -1, "first window after a 4h close: red": 1}).fillna(0), "fade the 4h candle that just closed", t)
+    trade(W["first_after_4h"].map({"first window after a 4h close: green": -1}).fillna(0), "after a green 4h close, buy DOWN", t)
 
 # ---- C. ⭐-style calls with vs against the 4h trend
 L = []
@@ -147,12 +152,22 @@ if len(c2):
     c2["t0"] = (c2.t1.round() - 900).astype("int64"); c2["mkt"] = c2.c; c2["side"] = np.where(c2.up == 1, 1, -1)   # up = the side called
     J = c2.merge(W[["mkt", "t0", "4h_trend", "1h_trend", "4h_lean"]], on=["mkt", "t0"], how="inner")
     if len(J):
-        J["co"] = J.px + K.feev(J.px.values)
-        P(f"\n== the bot's real ⭐ calls (setup ≥ gate) by 4h trend · {len(J)} matched ==")
-        for nm, g in (("4h trend WITH", J[J["4h_trend"].map({"bullish": 1, "bearish": -1}).fillna(0) == J.side]),
-                      ("4h trend AGAINST", J[J["4h_trend"].map({"bullish": 1, "bearish": -1}).fillna(0) == -J.side]),
-                      ("4h mixed", J[J["4h_trend"] == "mixed"])):
-            if len(g): P(f"  {nm:20s} n {len(g):4d} · right {g.won.mean():.1%} · P&L {(g.won - g.co).sum() / g.co.sum():+.1%} per $")
+        J["co"] = J.px + K.feev(J.px.values); md = J.t1.median()
+        J["half"] = np.where(J.t1 < md, "older", "newer")
+        P(f"\n== the bot's real ⭐ calls (setup ≥ gate) vs the chart · {len(J)} matched · "
+          f"{datetime.fromtimestamp(J.t1.min()).date()} → {datetime.fromtimestamp(J.t1.max()).date()} · halves split at {datetime.fromtimestamp(md)} ==")
+        def rr(nm, g):
+            o, n = g[g.half == "older"], g[g.half == "newer"]
+            f_ = lambda q: f"{len(q):4d} right {q.won.mean():5.1%} P&L {(q.won - q.co).sum() / q.co.sum():+6.1%}" if len(q) else "   0"
+            P(f"  {nm:26s} all {f_(g)} | older {f_(o)} | newer {f_(n)}")
+        for tf in ("4h", "1h"):
+            tr = J[f"{tf}_trend"].map({"bullish": 1, "bearish": -1}).fillna(0)
+            rr(f"{tf} trend WITH", J[tr == J.side]); rr(f"{tf} trend AGAINST", J[tr == -J.side]); rr(f"{tf} trend mixed", J[tr == 0])
+        ln = np.sign(J["4h_lean"].where(J["4h_lean"].abs() >= 2, 0))
+        rr("4h lean WITH", J[ln == J.side]); rr("4h lean AGAINST", J[ln == -J.side])
+        for nm, lo, hi in (("≤86¢", 0, .86), ("87-90¢", .86, .90), ("91¢+", .90, 1.01)):
+            x = J[(J.px > lo) & (J.px <= hi)]; tr = x["4h_trend"].map({"bullish": 1, "bearish": -1}).fillna(0)
+            rr(f"{nm} · 4h WITH", x[tr == x.side]); rr(f"{nm} · 4h AGAINST", x[tr == -x.side])
 
 P(f"\nSUMMARY {K.PROFILE}: {CELLS[0]} chart-read cells tested · expected to pass by chance ≈ {CELLS[0] * 2 * 0.0668 ** 2:.1f}"
   f"\nreads beating Kalshi's price ≥3 pts AND z≥1.5 in BOTH halves: {len(FOUND)}"
