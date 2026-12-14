@@ -220,7 +220,9 @@ def k_market(c):
     if m and m["t1"] - time.time() > 2 and time.time() - m["t"] < 120: return
     ms = get(f"{KALSHI}/markets", series_ticker=SERIES[c], status="open", limit=5).get("markets") or []
     ms = [x for x in ms if x.get("floor_strike") is not None and ts_of(x["close_time"]) > time.time() + 1]
-    s["closed"] = not ms
+    if ms: s["gap0"] = None
+    elif not s.get("gap0"): s["gap0"] = time.time()
+    s["closed"] = bool(s.get("gap0")) and time.time() - s["gap0"] > 90      # a fresh window can take ~a minute to list
     if not ms:
         if m and m["t1"] < time.time(): s["mk"] = None; s["kbook"] = None      # no open window: daily break / weekend / halt
         return
@@ -723,6 +725,10 @@ def terminal(c, out, now):
     out["record"] = dict(w=sum(x["result"] == "WIN" for x in rows), l=sum(x["result"] == "LOSS" for x in rows))
     grp = [v for k, v in CALLS.items() if GROUP[k] == GROUP[c]]
     out["record_all"] = dict(w=sum(x["result"] == "WIN" for v in grp for x in v), l=sum(x["result"] == "LOSS" for v in grp for x in v))
+    if not m and not s["closed"]:
+        out["verdict"] = dict(word="NEXT", side=None, fired=[], why="next window starting: waiting for Kalshi to list it and set the strike (usually under a minute)", lean=None)
+        out["story"] = [dict(k="⏳", t=out["verdict"]["why"])]; out["gates"] = []; out["events"] = []
+        return
     if not m:
         out["verdict"] = dict(word="CLOSED", side=None, fired=[], why="no open 15-min window right now" + (": CME daily break (5-6 PM ET) or the weekend (Fri 5 PM to Sun 6 PM ET). It reopens when Kalshi lists the next window." if comm else ""), lean=None)
         out["story"] = [dict(k="⏸", t=out["verdict"]["why"])]; out["gates"] = []; out["events"] = []

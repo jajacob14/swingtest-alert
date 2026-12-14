@@ -138,11 +138,26 @@ button{background:var(--g);color:#02140a;border:0;padding:7px 12px;font:800 11px
 button.link{background:none;color:var(--dim);padding:0;text-decoration:underline;letter-spacing:0;font-weight:400}
 .lagon{border:1px solid var(--a);background:#1a1405;padding:8px 10px;margin-bottom:10px;font-size:12px}
 .lagon b.h{color:var(--a);letter-spacing:.14em}
+.grp{display:flex;gap:0;border:1px solid var(--line2)}
+.grp button{background:transparent;color:var(--dim);border:0;padding:6px 14px;font:800 11px var(--mono);letter-spacing:.2em}
+.grp button.on{background:var(--g);color:#02140a;box-shadow:0 0 14px rgba(61,255,143,.35)}
+.grp button .n{font-weight:400;letter-spacing:0;opacity:.8}
+.story{list-style:none;margin:0 0 10px;padding:0;border-left:2px solid var(--line2)}
+.story li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:4px;padding:3px 0 3px 8px;font-size:12px;line-height:1.45;word-break:break-word}
+.story li.up b{color:var(--g)}.story li.dn b{color:var(--p)}
+.story li b{font-weight:600;color:var(--t)}
+.closed{border:1px solid var(--a);color:var(--a);padding:10px 12px;font-size:12px;margin-bottom:10px}
+.hist{display:flex;gap:3px;flex-wrap:wrap;margin-top:8px}.hist i{font-style:normal;font-size:10px;padding:2px 5px;border:1px solid var(--line)}
+.hist i.u{color:var(--g);border-color:var(--gd)}.hist i.d{color:var(--p);border-color:var(--pd)}
+.onlyc,.onlym{}
+body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none!important}
 </style>
 </head>
 <body>
 <div class="top">
-  <div class="bar"><span class="brand">KALSHI 15M <span>//</span> SIGNAL TERMINAL</span><span id="status">connecting…</span></div>
+  <div class="bar"><span class="brand">KALSHI 15M <span>//</span> SIGNAL TERMINAL</span>
+    <div class="grp" id="grp"><button data-g="crypto">CRYPTO <span class="n">9</span></button><button data-g="commodity">COMMODITIES <span class="n">8</span></button></div>
+    <span id="status">connecting…</span></div>
   <nav class="tabs" id="tabs"></nav>
 </div>
 <div class="wrap">
@@ -159,6 +174,8 @@ button.link{background:none;color:var(--dim);padding:0;text-decoration:underline
         <div class="chips" id="chips"></div>
         <div id="lagbox"></div>
         <div id="vtopic"></div>
+        <div id="closedbox"></div>
+        <ul class="story" id="story"></ul>
         <div class="why" id="why">—</div>
         <div class="mins" id="mins"></div>
         <div class="mlab"><span>MIN 1</span><span>🔐 LOCK WINDOW 8-12</span><span>MIN 15 · CLOSE</span></div>
@@ -195,6 +212,12 @@ button.link{background:none;color:var(--dim);padding:0;text-decoration:underline
         <div class="rowkv" style="margin-top:8px"><span class="dim">🎯 close ≈ (80% range)</span><b id="pclose">—</b></div>
         <div class="rowkv"><span class="dim">Price + volatility: chance UP</span><b id="pfair">—</b></div>
         <div class="rowkv" id="avgrow" style="display:none"><span class="dim">Last-60s average (settles on this)</span><b id="avg60">—</b></div>
+        <div class="onlym">
+          <div class="rowkv"><span class="dim">Futures check (Yahoo, at Pyth level)</span><b id="fest">—</b></div>
+          <div class="rowkv"><span class="dim">Futures − Pyth basis</span><b id="fbasis">—</b></div>
+          <div class="rowkv" id="paxgrow" style="display:none"><span class="dim">PAXG live gold token (this window)</span><b id="paxgv">—</b></div>
+          <div class="foot" id="settle"></div>
+        </div>
       </div>
     </div>
   </section>
@@ -212,7 +235,21 @@ button.link{background:none;color:var(--dim);padding:0;text-decoration:underline
     <div class="rowkv" style="margin-top:10px"><span class="dim">Kalshi trades, last 3 min</span><b id="kflow">—</b></div>
   </section>
 
-  <section class="pnl">
+  <section class="pnl onlym">
+    <div class="ph"><b>Kalshi pressure & whales</b><i>taker $ · merged orders</i></div>
+    <div class="lbl" style="margin-bottom:4px">Last 3 min · who bought UP vs DOWN on Kalshi</div>
+    <div class="split"><i class="b" id="ksb" style="width:50%">UP</i><i class="s" id="kss" style="width:50%">DOWN</i></div>
+    <div class="rowkv" style="margin-top:8px"><span class="dim">Last 60 s</span><b id="kf1">—</b></div>
+    <div class="rowkv"><span class="dim">This round</span><b id="kfw">—</b></div>
+    <div class="vb" id="kvbars"></div><div class="lbl">last 15 min · a bar a minute · green UP $ / pink DOWN $</div>
+    <div class="two" style="margin-top:12px">
+      <div><div class="lbl" style="margin-bottom:6px">Kalshi book (contracts resting)</div><table class="lad" id="kladder"></table></div>
+      <div><div class="lbl" style="margin-bottom:6px" id="kwh">Whale tape</div><div class="feed" id="kwhales"></div>
+        <div class="lbl" style="margin:10px 0 2px">Last settled windows (oldest → newest)</div><div class="hist" id="hist"></div></div>
+    </div>
+  </section>
+
+  <section class="pnl onlyc">
     <div class="ph"><b>Buy / sell pressure</b><i>coinbase takers · kraken check</i></div>
     <div class="lbl" style="margin-bottom:4px">Last 60 s</div>
     <div class="split"><i class="b" id="sb" style="width:50%">BUY</i><i class="s" id="ss" style="width:50%">SELL</i></div>
@@ -273,8 +310,20 @@ button.link{background:none;color:var(--dim);padding:0;text-decoration:underline
 </div>
 <script>
 const $ = id => document.getElementById(id);
-const COINS = ["BTC","ETH","SOL","XRP","DOGE","BNB","HYPE","ZEC","NEAR"];
-let coin = (location.hash.slice(1) || "BTC").toUpperCase(); if (!COINS.includes(coin)) coin = "BTC";
+const GROUPS = {crypto: ["BTC","ETH","SOL","XRP","DOGE","BNB","HYPE","ZEC","NEAR"], commodity: ["GOLD","SILVER","WTI","BRENT","COPPER","NATGAS","PALLADIUM","PLATINUM"]};
+const groupOf = c => GROUPS.commodity.includes(c) ? "commodity" : "crypto";
+const lastIn = {};
+try { Object.assign(lastIn, JSON.parse(localStorage.getItem("lastIn") || "{}")); } catch (e) {}
+let coin = (location.hash.slice(1) || "BTC").toUpperCase(); if (!GROUPS.crypto.includes(coin) && !GROUPS.commodity.includes(coin)) coin = "BTC";
+let group = groupOf(coin);
+function setGroup() {
+  group = groupOf(coin); document.body.className = "g-" + group; lastIn[group] = coin;
+  try { localStorage.setItem("lastIn", JSON.stringify(lastIn)); } catch (e) {}
+  document.querySelectorAll("#grp button").forEach(b => b.classList.toggle("on", b.dataset.g === group));
+}
+function go(c) { coin = c; location.hash = c; S = null; setGroup(); candles(true); poll(); tabs(); window.scrollTo({top: 0, behavior: "smooth"}); }
+document.querySelectorAll("#grp button").forEach(b => b.onclick = () => { if (b.dataset.g !== group) go(lastIn[b.dataset.g] || GROUPS[b.dataset.g][0]); });
+setGroup();
 let S = null, lastOk = 0, hist = {}, curTk = {};
 const dp = p => p >= 10 ? 2 : p >= 1 ? 4 : 5;
 const fmt = (v, p) => v == null ? "—" : Number(v).toLocaleString(undefined, {minimumFractionDigits: dp(p ?? v), maximumFractionDigits: dp(p ?? v)});
@@ -288,18 +337,18 @@ const sgn = (v, f) => (v >= 0 ? "+" : "−") + f(Math.abs(v));
 const cls = side => side === "UP" ? "up" : side === "DOWN" ? "dn" : "grey";
 
 function tabs() {
-  const T = (S && S.tabs) || COINS.map(c => ({coin: c}));
+  const T = (S && S.group === group && S.tabs) || GROUPS[group].map(c => ({coin: c}));
   $("tabs").innerHTML = T.map(x => {
     const bk = x.bot && ["CALL","HOLDING","LOCK","FLIPPED"].includes(x.bot.kind) ? x.bot : null;
     const v = bk && bk.side ? bk.side : (x.lock && x.lock.met) ? x.lock.side : (x.lag && x.lag.on) ? x.lag.side : null;
     const icon = (bk ? {CALL: "⭐", HOLDING: "🔒", LOCK: "🔐", FLIPPED: "🚨"}[bk.kind] : "") + (x.lock && x.lock.met ? "🔐" : "") + (x.lag && x.lag.on ? "⏱" : "");
     const d = x.dist == null ? `<span class="dim">waiting…</span>` : `<span class="${x.dist >= 0 ? "up" : "dn"}">${x.dist >= 0 ? "▲" : "▼"} ${sgn(x.dist, a => fmt(a, x.px))} (${sgn(x.dist_pct, a => a.toFixed(2))}%)</span>`;
     return `<div class="tab ${x.coin === coin ? "on" : ""}" data-c="${esc(x.coin)}"><div class="r1"><span>${esc(x.coin)} ${icon}</span><span class="v ${v || ""}">${v || "OUT"}</span></div>
-      <div class="r2">${d}</div><div class="r3">${x.px != null ? fmt(x.px) : ""}${x.kmid != null ? " · UP " + c0(x.kmid) : ""}${x.tl != null ? " · " + Math.max(0, x.tl).toFixed(1) + "m" : ""}</div></div>`;
+      <div class="r2">${x.closed ? '<span class="am">closed · break</span>' : d}</div><div class="r3">${x.px != null ? fmt(x.px) : ""}${x.kmid != null ? " · UP " + c0(x.kmid) : ""}${x.tl != null ? " · " + Math.max(0, x.tl).toFixed(1) + "m" : ""}</div></div>`;
   }).join("");
   document.querySelectorAll(".tab").forEach(el => el.onclick = () => {
     if (el.dataset.c === coin) return;
-    coin = el.dataset.c; location.hash = coin; S = null; candles(true); poll(); tabs(); window.scrollTo({top: 0, behavior: "smooth"});
+    go(el.dataset.c);
   });
 }
 
@@ -353,7 +402,11 @@ function render(s) {
   const V = s.verdict || {word: "STAY OUT", fired: []}, side = V.side;
   $("tk").textContent = s.tk || "—"; $("minute").textContent = s.minute != null ? Math.min(15, s.minute).toFixed(1) : "—";
   const LN = V.lean, showLean = !side && LN && LN.strength !== "toss-up";
-  const w = $("word"); w.className = "word " + (side || (showLean ? "L" + LN.side : "STAY")); w.innerHTML = side ? side : showLean ? LN.side : "STAY<br>OUT";
+  const closed = V.word === "CLOSED" || V.word === "NEXT";
+  const w = $("word"); w.className = "word " + (side || (showLean ? "L" + LN.side : "STAY")); w.innerHTML = side ? side : V.word === "CLOSED" ? "CLOSED" : V.word === "NEXT" ? "NEXT<br>WINDOW" : showLean ? LN.side : "STAY<br>OUT";
+  $("closedbox").innerHTML = closed ? `<div class="closed">⏸ ${esc(V.why)}</div>` : "";
+  $("story").innerHTML = (s.story || []).map(x => `<li class="${esc(x.tone)}"><span>${esc(x.k)}</span><b>${esc(x.t)}</b></li>`).join("");
+  $("why").style.display = closed || !V.why || (s.story || []).length ? "none" : "";
   $("vmeta").textContent = coin + (V.called_min ? ` · called min ${V.called_min}` : "");
   const chips = [];
   (V.fired || []).forEach(f => chips.push(`<span class="chip ${f === "TREND" ? "" : "f-" + side}">${esc(f)}</span>`));
@@ -361,8 +414,8 @@ function render(s) {
   else if (!side && LN) chips.push(`<span class="chip lean">live lean ${esc(LN.side)} ${(LN.p * 100).toFixed(0)}% · ${esc(LN.strength)}${LN.agree ? "" : " · signals split"} · not a bot call</span>`);
   else if (!side) chips.push(`<span class="chip">no branch fired</span>`);
   if (side && LN) chips.push(`<span class="chip lean">live data ${esc(LN.side)} ${(LN.p * 100).toFixed(0)}%${LN.side === side ? " · agrees" : " · DISAGREES"}</span>`);
-  if (!s.bot_on) { if (!$("topicV")) $("vtopic").innerHTML = `<div class="vtopic"><span class="dim">Show the bot's real calls: type the ntfy topic your phone subscribes to</span>
-      <input class="topic" id="topicV" placeholder="ntfy topic" autocomplete="off" style="max-width:200px"> <button onclick="saveTopic(document.getElementById('topicV').value)">CONNECT</button></div>`; }
+  if (!s.bot_on) { if (!$("topicV") || $("topicV").dataset.g !== group) $("vtopic").innerHTML = `<div class="vtopic"><span class="dim">Show the ${group === "crypto" ? "crypto" : "commodity"} bot's real calls: type the ntfy topic your phone subscribes to for ${group === "crypto" ? "crypto" : "commodity"} alerts</span>
+      <input class="topic" id="topicV" data-g="${group}" placeholder="ntfy topic" autocomplete="off" style="max-width:200px"> <button onclick="saveTopic(document.getElementById('topicV').value)">CONNECT</button></div>`; }
   else $("vtopic").innerHTML = "";
   if (V.ask != null) chips.push(`<span class="chip">ask ${c0(V.ask)}</span>`);
   $("chips").innerHTML = chips.join("");
@@ -375,7 +428,30 @@ function render(s) {
   const F = V.fired || [];
   $("stack").innerHTML = ["TREND", "MODEL", "LAG", "LOCK", "FLIP"].map(k => `<span class="s ${F.includes(k) && side ? "on-" + side : ""}">${k}</span>`).join('<span class="sep">›</span>')
     + `<span class="rt">FIRST CALL HOLDS · 🚨 ON FLIPS</span>`;
-  $("spl").textContent = coin + " SPOT"; $("spsrc").textContent = `coinbase ${coin}-usd`;
+  const comm = group === "commodity";
+  $("spl").textContent = comm ? `${coin} · PYTH ≈ (KALSHI-IMPLIED, LIVE)` : coin + " SPOT"; $("spsrc").textContent = comm ? `settles on Pyth's 1-min close · per ${s.unit || ""}` : `coinbase ${coin}-usd`;
+  if (comm) {
+    $("fest").innerHTML = s.px_est != null ? `<span class="${s.p_fair >= .5 ? "up" : "dn"}">${fmt(s.px_est)}</span> <span class="dim">(${(s.est_age / 60).toFixed(0)} min old) → UP ${pct(s.p_fair)}</span>` : `<span class="dim">loading…</span>`;
+    $("fbasis").textContent = s.basis != null ? sgn(s.basis, a => fmt(a, s.px)) + (s.fut_px ? ` (futures ${fmt(s.fut_px)})` : "") : "—";
+    $("paxgrow").style.display = s.paxg ? "" : "none";
+    if (s.paxg) $("paxgv").innerHTML = `<span class="${s.paxg.since_open >= 0 ? "up" : "dn"}">${fmt(s.paxg.px)} · ${sgn(s.paxg.since_open, a => a.toFixed(3))}%</span>`;
+    $("settle").textContent = s.t1 ? `Settles UP if Pyth's 1-min close at ${fmtT(s.t1)} is at least the strike (Pyth's close when this window opened). Live price is worked back from Kalshi's UP price; the futures line is Yahoo, ~10 min delayed, shifted by the basis seen at recent settlements.` : "";
+    const kf = s.kflow || {};
+    if (kf.share_up != null) { $("ksb").style.width = Math.max(10, kf.share_up * 100) + "%"; $("kss").style.width = Math.max(10, (1 - kf.share_up) * 100) + "%";
+      $("ksb").textContent = `UP ${(kf.share_up * 100).toFixed(0)}% · ${usd(kf.yes_usd)}`; $("kss").textContent = `${usd(kf.no_usd)} · DOWN ${((1 - kf.share_up) * 100).toFixed(0)}%`; }
+    else { $("ksb").style.width = "50%"; $("kss").style.width = "50%"; $("ksb").textContent = "UP"; $("kss").textContent = "no trades · DOWN"; }
+    const KF = (f, id) => { $(id).innerHTML = !f || f.share_up == null ? `<span class="dim">no trades</span>` : `<span class="${f.share_up >= .5 ? "up" : "dn"}">${(f.share_up * 100).toFixed(0)}% UP</span> <span class="dim">${usd(f.yes_usd)} / ${usd(f.no_usd)} · ${f.n} trades</span>`; };
+    KF(s.kflow1, "kf1"); KF(s.kflow_win, "kfw");
+    const kbz = s.kbars || [], km = Math.max(1e-9, ...kbz.map(x => x.b + x.s));
+    $("kvbars").innerHTML = kbz.map(x => `<div><i style="background:var(--g2);height:${x.b / km * 60}px"></i><i style="background:var(--p);height:${x.s / km * 60}px"></i></div>`).join("");
+    const kb2 = s.kbook;
+    if (kb2) { const mx = Math.max(1, ...(kb2.yes || []).map(x => x[1]), ...(kb2.no || []).map(x => x[1]));
+      const rw = (p, q, up) => `<tr><td class="${up ? "up" : "dn"}">${up ? "UP bid" : "DOWN bid"} ${(p * 100).toFixed(1)}¢</td><td class="q">${q.toFixed(0)}</td><td style="width:40%"><div class="fill" style="background:${up ? "var(--g2)" : "var(--p)"};width:${q / mx * 100}%"></div></td></tr>`;
+      $("kladder").innerHTML = (kb2.no || []).slice(0, 5).reverse().map(x => rw(x[0], x[1], false)).join("") + `<tr><td colspan="3" class="dim" style="text-align:center">— UP mid ${c0(s.kmid)} —</td></tr>` + (kb2.yes || []).slice(0, 5).map(x => rw(x[0], x[1], true)).join(""); }
+    $("kwh").textContent = `Whale tape ≥ ${usd(s.whale_min || 500)} (🐋 ≥ ${usd(s.whale_alert || 2000)})`;
+    $("kwhales").innerHTML = (s.kwhales || []).slice(0, 8).map(x => `<div>${x.usd >= (s.whale_alert || 2000) ? "🐋 " : ""}<span class="${x.side === "UP" ? "up" : "dn"}">${x.side}</span> ${usd(x.usd)} at ${(x.px * 100).toFixed(0)}¢ <span class="dim">${x.n > 1 ? x.n + " fills · " : ""}${ago(x.t)}</span></div>`).join("") || `<div class="dim">none in 15 min</div>`;
+    $("hist").innerHTML = (s.settled || []).map(r => `<i class="${r.up ? "u" : "d"}" title="${fmtT(r.t1)}">${r.up ? "▲" : "▼"} ${fmtT(r.t1)}</i>`).join("") || `<span class="dim">loading…</span>`;
+  }
   if (s.px != null) { const p = fmt(s.px).split("."); $("px").innerHTML = `$${p[0]}${p[1] ? `<small>.${p[1]}</small>` : ""}`; }
   $("strike").textContent = s.strike != null ? "$" + fmt(s.strike, s.px) : "—";
   $("dist").innerHTML = s.dist != null ? `<span class="${s.dist >= 0 ? "up" : "dn"}">${sgn(s.dist, a => "$" + fmt(a, s.px))}</span>` : "—";
@@ -442,7 +518,7 @@ function render(s) {
     const tp = x.peak != null && x.peak >= .9;
     const res = x.result === "WIN" ? `<span class="pill w">WIN${tp ? " TP90" : ""}</span>` : x.result === "LOSS" ? `<span class="pill l">LOSS${tp ? " · TP90 HIT" : ""}</span>` : `<span class="pill o">${x.t1 > Date.now() / 1000 ? "OPEN" : "SETTLING"}</span>`;
     return `<tr><td>${esc(rd)}</td><td class="${cls(x.side)}">${x.side === "UP" ? "▲ UP" : "▼ DOWN"}</td><td>${esc(x.branch)}</td><td>${c0(x.ask)}</td><td>${x.peak != null ? (x.peak * 100).toFixed(1) + "¢" : "—"}</td><td>${x.minute}</td><td>${res}</td></tr>`;
-  }).join("") || `<tr><td colspan="7" class="dim">${s.bot_on ? "no calls in the last 12 h for " + coin : "connect your ntfy topic (Bot panel) to load the bot's calls"}</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="dim">${s.bot_on ? "no calls in the last 12 h for " + coin : "connect the " + (group === "crypto" ? "crypto" : "commodity") + " ntfy topic (top of the page) to load the bot's calls"}</td></tr>`;
   const Tr = s.chart || {}, tw = r => !r ? "—" : `<span class="${r.trend === "bullish" ? "up" : r.trend === "bearish" ? "dn" : "dim"}">${r.trend === "bullish" ? "▲ bullish" : r.trend === "bearish" ? "▼ bearish" : "↔ mixed"}</span>`;
   $("trend").innerHTML = `<div class="rowkv"><span>4h</span><b>${tw(Tr["4h"])}</b></div><div class="dim" style="font-size:11px">${esc((Tr["4h"] || {}).txt || "")}</div>
     <div class="rowkv"><span>1h</span><b>${tw(Tr["1h"])}</b></div><div class="dim" style="font-size:11px">${esc((Tr["1h"] || {}).txt || "")}</div>`;
@@ -451,8 +527,8 @@ function render(s) {
     + (L.sweep ? `<div class="am">${L.sweep > 0 ? "Swept the lows and reclaimed" : "Swept the highs and rejected"} (last 15 min)</div>` : "")
     + (L.boxes || []).slice(-5).map(x => `<div style="font-size:12px"><span class="${x.dir > 0 ? "up" : "dn"}">${esc(x.tf)} ${esc(x.kind)} ${x.dir > 0 ? "support" : "resistance"}</span> ${fmt(x.lo, s.px)}–${fmt(x.hi, s.px)}</div>`).join("");
   if (!s.bot_on) {
-    if (!$("topicIn")) $("bot").innerHTML = `<div class="dim" style="margin-bottom:8px">Type your crypto ntfy topic (the one your phone subscribes to) to show the bot's calls, the ⏱ lag and the call log. It's saved on the computer running the dashboard only.</div>
-      <input class="topic" id="topicIn" placeholder="ntfy topic" autocomplete="off"> <button onclick="saveTopic()">CONNECT</button>`;
+    if (!$("topicIn") || $("topicIn").dataset.g !== group) $("bot").innerHTML = `<div class="dim" style="margin-bottom:8px">Type your ${group === "crypto" ? "crypto" : "commodity"} ntfy topic (the one your phone subscribes to for those alerts) to show the bot's calls, the ⏱ lag and the call log. It's saved on the computer running the dashboard only.</div>
+      <input class="topic" id="topicIn" data-g="${group}" placeholder="ntfy topic" autocomplete="off"> <button onclick="saveTopic()">CONNECT</button>`;
   } else {
     const bc = s.bot;
     let h = bc ? `<div class="${cls(bc.side)}" style="font-weight:800">${esc(bc.kind)} ${esc(bc.side || "")} <span class="dim" style="font-weight:400">· ${ago(bc.t)} ago</span></div><div class="dim" style="font-size:11px">${esc(bc.line)}</div>` : `<div class="dim">No line from the bot for ${coin} this round yet.</div>`;
@@ -475,8 +551,8 @@ function render(s) {
 
 async function saveTopic(t) {
   const v = t === undefined ? ($("topicIn") || {}).value : t;
-  try { const j = await (await fetch("/api/topic", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({topic: v || ""})})).json(); if (!j.ok) alert(j.error || "couldn't save"); } catch (e) {}
-  $("bot").innerHTML = ""; poll();
+  try { const j = await (await fetch("/api/topic", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({topic: v || "", group})})).json(); if (!j.ok) alert(j.error || "couldn't save"); } catch (e) {}
+  $("bot").innerHTML = ""; $("vtopic").innerHTML = ""; poll();
 }
 function clock() {
   if (!S || !S.t1) return;
