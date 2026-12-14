@@ -33,11 +33,23 @@ DEFAULT = dict(
 )
 
 
+def special(p):
+    """LAG/BOOK-only engines: rules tested on their own, so only a missing/wide book or stale data can block them."""
+    return p.get("lag_src") == "model" and set(p["branches"]) <= {"LAG", "BOOK"}
+
+
+def book_side(x, side):
+    """The order-book model's chance for `side` (book_p is P(UP) from Kalshi price + spot + Coinbase depth), or None."""
+    pb = x.get("book_p")
+    return None if pb is None else (pb if side == "UP" else 1 - pb)
+
+
 def load(group="crypto"):
     p = dict(DEFAULT)
     try: p.update((json.load(open(os.path.join(HERE, "engine.json"))).get(group) or {}).get("params") or {})
     except Exception: pass
     p["win"] = tuple(p["win"]); p["lag_win"] = tuple(p["lag_win"]); p["branches"] = tuple(p["branches"]); p["lag_sides"] = tuple(p["lag_sides"])
+    p["book_win"] = tuple(p.get("book_win") or (4, 8))
     return p
 
 
@@ -98,11 +110,24 @@ def lag_gates(x, side, p, G):
     out += [(n, "bad" if n == "DATA FRESHNESS" and st_ == "bad" else ("warn" if st_ == "bad" else st_), t + (" · info only for LAG" if st_ == "bad" and n != "DATA FRESHNESS" else ""))
             for n, st_, t in G if n != "EXECUTION"]
     d = model_lag(x, side, p)
-    if d is not None: out.insert(0, ("LAG", "ok" if d >= p["lag"] else "idle", f"{side} {d * 100:+.0f}¢ vs the bot's model {x['model']['p'] * 100:.0f}% (needs {p['lag'] * 100:.0f}¢)"))
+    if d is not None: out.insert(0, ("LAG", "ok" if d >= p["lag"] - 1e-9 else "idle", f"{side} {d * 100:+.0f}¢ vs the bot's model {x['model']['p'] * 100:.0f}% (needs {p['lag'] * 100:.0f}¢)"))
     return out
 
 
-def window(p, b): return p["lag_win"] if b == "LAG" and p.get("lag_src") == "model" else p["win"]
+def window(p, b):
+    if b == "BOOK": return p["book_win"]
+    return p["lag_win"] if b == "LAG" and p.get("lag_src") == "model" else p["win"]
+
+
+def spec_gates(x, side, p, G, b):
+    """Gates for the separately-tested LAG / BOOK rules (see lag_gates), plus the BOOK model's own line."""
+    out = lag_gates(x, side, p, G)
+    q = book_side(x, side); a = _sides(x)[side]["ask"]
+    if b == "BOOK" or "BOOK" in p["branches"]:
+        out.insert(0, ("BOOK", "idle" if q is None or a is None else ("ok" if q - a >= p.get("book_edge", .03) and p.get("book_floor", .8) <= a <= p.get("book_cap", .96) else "idle"),
+                       "no depth data yet" if q is None else f"{side} {q * 100:.0f}% (Kalshi price + spot + depth) vs ask {a * 100:.0f}¢ · needs ≥{p.get('book_edge', .03) * 100:.0f}¢ at {p.get('book_floor', .8) * 100:.0f}-{p.get('book_cap', .96) * 100:.0f}¢"))
+    if "LAG" not in p["branches"]: out = [g for g in out if g[0] != "LAG"]
+    return out
 
 
 def branch(x, side, p, st):
@@ -110,9 +135,13 @@ def branch(x, side, p, st):
     S = _sides(x)[side]; z, k, fair, ask = S["z"], S["k"], S["fair"], S["ask"]
     tl = x["tl"]
     for b in p["branches"]:
+        if b == "BOOK":
+            q = book_side(x, side)
+            if q is not None and ask is not None and p.get("book_floor", .8) <= ask <= p.get("book_cap", .96) and q - ask >= p.get("book_edge", .03): return "BOOK"
+            continue
         if b == "LAG" and p.get("lag_src") == "model":
             d = model_lag(x, side, p)
-            if d is not None and side in p["lag_sides"] and d >= p["lag"] and p["lag_floor"] <= ask <= p["lag_cap"]: return "LAG"
+            if d is not None and side in p["lag_sides"] and d >= p["lag"] - 1e-9 and p["lag_floor"] - 1e-9 <= ask <= p["lag_cap"] + 1e-9: return "LAG"
             continue
         if z is None or k is None or ask is None: continue
         if b == "TREND" and x.get("tr4") == S["s"] and x.get("tr1") == S["s"] and z >= p["trend_z"] and k >= p["trend_k"]: return "TREND"
@@ -141,22 +170,22 @@ def step(x, p, st):
             c["flipped"] = dict(tl=tl, side=other); out["flip"] = other            # flagged only; the call stays
         out.update(word=c["side"], side=c["side"], branch=c["branch"], why=f"called {c['side']} at {c['ask'] * 100:.0f}¢ via {c['branch']} with {c['tl']:.1f} min left · final, held to the close")
         G = gates(x, c["side"], p)
-        out["gates"] = lag_gates(x, c["side"], p, G) if c["branch"] == "LAG" and p.get("lag_src") == "model" else G; return out
+        out["gates"] = spec_gates(x, c["side"], p, G, c["branch"]) if special(p) else G; return out
     lo, hi = p["win"]
-    if p["branches"] == ("LAG",) and p.get("lag_src") == "model": lo, hi = p["lag_win"]
+    if special(p): lo, hi = min(window(p, b)[0] for b in p["branches"]), max(window(p, b)[1] for b in p["branches"])
     cand = []
     for side in ("UP", "DOWN"):
         b = branch(x, side, p, st)
         if b: cand.append((side, b))
     if not cand:
-        if p["branches"] == ("LAG",) and p.get("lag_src") == "model":
+        if special(p):
             sd = (x.get("model") or {}).get("side") or ("UP" if (x.get("kmid") or 0.5) >= 0.5 else "DOWN")
-            out["gates"] = lag_gates(x, sd, p, gates(x, sd, p))
+            out["gates"] = spec_gates(x, sd, p, gates(x, sd, p), None)
         elif x.get("kmid") is not None: out["gates"] = gates(x, "UP" if x["kmid"] >= 0.5 else "DOWN", p)
         out["why"] = "no branch fired" + ("" if lo <= tl <= hi else f" · calls open from {hi:g} to {lo:g} min left"); return out
     side, b = max(cand, key=lambda t: _sides(x)[t[0]]["k"] or 0)
     G = gates(x, side, p)
-    if b == "LAG" and p.get("lag_src") == "model": G = lag_gates(x, side, p, G)
+    if special(p): G = spec_gates(x, side, p, G, b)
     out["gates"] = G; bad = [g for g in G if g[1] == "bad"]
     lo, hi = window(p, b)
     if not lo <= tl <= hi:
@@ -165,9 +194,13 @@ def step(x, p, st):
         out.update(lean=side, branch=b, blocked=[f"{g[0]}: {g[2]}" for g in bad], why=f"{b} points {side} · blocked by " + ", ".join(g[0] for g in bad)); return out
     S = _sides(x)[side]
     st["call"] = dict(side=side, branch=b, tl=tl, ask=S["ask"], k=S["k"], fair=S["fair"])
-    if b == "LAG" and p.get("lag_src") == "model":
+    if b == "BOOK":
+        q = book_side(x, side); st["call"]["tier"] = "CONFIDENT"
+        why = (f"BOOK CONFIDENT: buy {side} at {S['ask'] * 100:.0f}¢ · Kalshi price + spot + order book say {q * 100:.0f}% "
+               f"({(q - S['ask']) * 100:.0f}¢ over the ask)")
+    elif b == "LAG" and p.get("lag_src") == "model":
         gap = x["model"]["p"] - S["ask"]
-        st["call"]["tier"] = "STRONG" if gap >= p.get("lag_strong", 9) else "STANDARD"   # STRONG = the original ≥10¢ rule
+        st["call"]["tier"] = "STRONG" if gap >= p.get("lag_strong", 9) - 1e-9 else "STANDARD"   # STRONG = the original ≥10¢ rule
         why = (f"LAG {st['call']['tier']}: buy {side} at {S['ask'] * 100:.0f}¢, the bot's model says {x['model']['p'] * 100:.0f}% "
                f"({gap * 100:.0f}¢ cheap) · Kalshi hasn't caught up")
     else:

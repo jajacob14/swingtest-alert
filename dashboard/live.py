@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-14.6 · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-14.7 · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
@@ -70,7 +70,8 @@ def _proj(d):
 PROJ = {"kcrypto": _proj("kcrypto"), "kcrypto9": _proj("kcrypto9"), "kwhale": _proj("kwhale")}
 S = {c: dict(px=None, px_t=0, ticks=deque(maxlen=1200), book=None, walls={}, pulls=deque(maxlen=60), trades=deque(maxlen=20000), seen=set(),
              kr=deque(maxlen=3000), kr_last=None, mk=None, kbook=None, kh=deque(maxlen=600), lag0=None, ktr=deque(maxlen=600), candles=None, chart=None, boxes=None, err="",
-             fut=None, fut_px=None, fut_t=0, basis=None, settled=[], bt=None, bt_t=0, paxg=deque(maxlen=2000), closed=False)
+             fut=None, fut_px=None, fut_t=0, basis=None, settled=[], bt=None, bt_t=0, paxg=deque(maxlen=2000), closed=False,
+             depth=deque(maxlen=40))
      for c in MARKETS}
 BOT = dict(feed=deque(maxlen=120), last={}, model={}, ok=False, err="", topics={}, gen=0, seen=set(), last_id=None)
 CALLS = {c: [] for c in MARKETS}                                          # the bot's calls (from ntfy) + results
@@ -181,6 +182,12 @@ def cb_book(c):
     dsum = lambda lv, lo, hi: sum(q for p, q in lv if lo <= p <= hi)
     bq, aq = dsum(bids, mid * 0.999, mid), dsum(asks, mid, mid * 1.001)
     recent = [p for p in s["pulls"] if now - p["t"] < 120]
+    # depth bands for the BOOK model, measured like the backtest (Binance 30 s snapshots): $ resting within ±0.2/1/2 %
+    if not s["depth"] or now - s["depth"][-1]["t"] >= 28:
+        nb = lambda lv, lo, hi: sum(p * q for p, q in lv if lo <= p <= hi)
+        bd = {f: nb(bids, mid * (1 - f / 100), mid) for f in (0.2, 1.0, 2.0)}; ad = {f: nb(asks, mid, mid * (1 + f / 100)) for f in (0.2, 1.0, 2.0)}
+        ib = lambda f: (bd[f] - ad[f]) / (bd[f] + ad[f]) if bd[f] + ad[f] else 0.0
+        s["depth"].append(dict(t=now, i02=ib(0.2), i1=ib(1.0), i2=ib(2.0), a1=ad[1.0], b1=bd[1.0]))
     s["book"] = dict(t=now, mid=mid, step=st, bids=sorted(B.items(), reverse=True)[:8], asks=sorted(A.items())[:8], med=med,
                      imb=(bq - aq) / (bq + aq) if bq + aq else 0.0, bq=bq, aq=aq,
                      fake_buy=sum(1 for p in recent if p["side"] == "buy"), fake_sell=sum(1 for p in recent if p["side"] == "sell"),
@@ -755,6 +762,26 @@ def eng_grade(c):
     if ch: eng_save()
 
 
+def book_feats(c, out, now):
+    """P(UP) from the BOOK model (research_obook.py weights): Kalshi price + time + spot (z, momentum, trend) + depth."""
+    W = (ENG_INFO.get(GROUP[c]) or {}).get("book")
+    D = S[c]["depth"]; r = out.get("ret") or {}; ch = out.get("chart") or {}; kb = out.get("kbook") or {}
+    if not W or not D or now - D[-1]["t"] > 90 or out.get("z") is None or kb.get("yb") is None or kb.get("ya") is None: return None
+    def ago(sec):
+        old = [d for d in D if d["t"] <= D[-1]["t"] - sec + 10]
+        return old[-1] if old and D[-1]["t"] - old[-1]["t"] <= sec + 40 else None
+    d = D[-1]; d5, d2 = ago(300), ago(120)
+    mid = min(max((kb["yb"] + kb["ya"]) / 2, .02), .98); lgm = math.log(mid / (1 - mid)); tl = out.get("tl") or 0; late = (10 - tl) / 8
+    trn = lambda tf: {"bullish": 1, "bearish": -1}.get((ch.get(tf) or {}).get("trend"), 0)
+    cl = lambda v, a: max(-a, min(a, v))
+    f = [lgm, lgm * late, cl(out["z"], 6), cl(r.get("r15") or 0, 6), cl(r.get("r60") or 0, 6), trn("1h"), trn("4h"),
+         d["i02"], d["i1"], d["i2"], (d["i1"] - d5["i1"]) if d5 else 0.0,
+         cl(d["a1"] / d2["a1"] - 1, 1) if d2 and d2["a1"] else 0.0, cl(d["b1"] / d2["b1"] - 1, 1) if d2 and d2["b1"] else 0.0,
+         d["i1"] * late, d["i02"] * late]
+    zz = W["icept"] + sum(w * v for w, v in zip(W["coef"], f))
+    return 1 / (1 + math.exp(-max(-30, min(30, zz))))
+
+
 def run_engine(c, out, now, comm, age):
     """One engine step per market every 2 s (not per page request), with the window's state kept between steps."""
     m = S[c]["mk"]; key = (c, int(m["t1"])); last = ENG_OUT.get(key)
@@ -772,6 +799,9 @@ def run_engine(c, out, now, comm, age):
              r1=r.get("r1"), r5=r.get("r5"), r15=r.get("r15"), r60=r.get("r60"), tr1=trn("1h"), tr4=trn("4h"), flow=flow, age=age)
     bm = BOT["model"].get(c)                                     # the bot's model % (from its pushes) for the tested ⏱ LAG
     if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE: x["model"] = dict(side=bm["side"], p=bm["p"])
+    if not comm and "BOOK" in EP[GROUP[c]]["branches"]:
+        try: x["book_p"] = book_feats(c, out, now); out["book_p"] = x["book_p"]
+        except Exception as e: S[c]["err"] = f"book model: {str(e)[:60]}"
     st = ENG_ST.setdefault(key, {})
     if "call" not in st:                                         # dashboard restarted mid-window: the call it made stays
         old = next((y for y in ENG_CALLS if y["c"] == c and y["t1"] == key[1]), None)
@@ -845,7 +875,7 @@ def terminal(c, out, now):
     if side: fired.append("HOLD")
     out["trouble"] = False                                        # user: a call never looks like it changes once made
     why = o.get("why") or ""
-    if not side and P["branches"] == ("LAG",) and P.get("lag_src") == "model":
+    if not side and EN.special(P) and "LAG" in P["branches"]:
         if not topic_on(c): why = "LAG needs the bot's model %: type your ntfy topic above to turn on calls"
         elif not BOT["model"].get(c) or not m_ok(out, BOT["model"][c]["t"]): why += " · waiting for the bot's model % for this window"
     bc, lk, lg = out.get("bot") or {}, out.get("lock") or {}, out.get("lag") or {}
@@ -864,10 +894,10 @@ def terminal(c, out, now):
     ch = out.get("chart") or {}
     up_side = side == "UP" if side else (out.get("kmid") or 0.5) >= 0.5
     ask = k.get("ask") if side else ((ya if up_side else (1 - yb if yb is not None else None)) if ya is not None else None)
-    lagonly = P["branches"] == ("LAG",) and P.get("lag_src") == "model"
-    lo, hi = P["lag_win"] if lagonly else P["win"]
+    lagonly = EN.special(P)
+    lo, hi = (min(EN.window(P, b)[0] for b in P["branches"]), max(EN.window(P, b)[1] for b in P["branches"])) if lagonly else P["win"]
     out["eng"] = dict(win=[lo, hi], lean=o.get("lean"), lean_branch=None if side else o.get("branch"), blocked=o.get("blocked") or [],
-                      tested=(ENG_INFO.get(GROUP[c]) or {}).get("tested"), cap=P["lag_cap"] if lagonly else P["cap"], branches=list(P["branches"]))
+                      tested=(ENG_INFO.get(GROUP[c]) or {}).get("tested"), cap=max([P["lag_cap"]] + ([P.get("book_cap", .96)] if "BOOK" in P["branches"] else [])) if lagonly else P["cap"], branches=list(P["branches"]))
     out["verdict"] = dict(word=word, side=side, fired=fired, why=why[:260], ask=ask, called_min=int(max(1, min(15, 15 - k["tl"] + 1))) if side else None,
                           branch=k.get("branch"), tier=k.get("tier") if side else None, lean=lean)
     mine = [x for x in ENG_CALLS if x["c"] == c and x["t1"] > now - 43200]
@@ -938,6 +968,7 @@ def story(c, out, now):
     tt = EG.get("tested")
     if tt: L.append(dict(k="🧪", t=f"tested {tt['days']} days: {tt['right'] * 100:.0f}% right" + (f" at {tt['ask'] * 100:.0f}¢ avg" if tt.get("ask") else "") + f", {tt['per'] * 100:+.0f}% per $ after fees"
                           + (f" · STRONG tier (≥10¢ gap) {tt['strong']['right'] * 100:.0f}% right, {tt['strong']['per'] * 100:+.0f}%/$" if tt.get("strong") else "")
+                          + (f" · BOOK CONFIDENT {tt['book']['right'] * 100:.0f}% right at {tt['book']['ask'] * 100:.0f}¢, {tt['book']['per'] * 100:+.0f}%/$ over {tt['book']['days']} days" if tt.get("book") and "BOOK" in EG.get("branches", []) else "")
                           + (f", {tt['flip'] * 100:.1f}% flipped" if tt.get("flip") is not None else "") + f", ~{tt['perday']:.0f} calls/day (all coins)"
                           + (f" · {tt['halves']}" if tt.get("halves") else ""), tone="",
                           s=f"{tt['right'] * 100:.0f}% · {tt['per'] * 100:+.0f}%/$ · {tt['days']}d"))
