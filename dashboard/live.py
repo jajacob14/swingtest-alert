@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-14.3 · compact call card · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-14.3 · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
@@ -905,6 +905,10 @@ def fnum(v, ref=None):
 def usd_s(v): return f"${v / 1e6:.2f}M" if v >= 1e6 else f"${v / 1e3:.1f}K" if v >= 1e3 else f"${v:.0f}"
 
 
+BRIEF_LAB = {"🧭": "CALL", "🧪": "TESTED", "📍": "PRICE", "🛢": "FUTURES", "🪙": "FUTURES", "🟡": "PAXG", "🎯": "PROJECTED",
+             "📊": "BACKTEST", "📈": "MOVES", "📦": "LEVELS", "💸": "PRESSURE", "🕘": "LAST 10", "🤖": "OLD BOT", "⏳": "NEXT"}
+
+
 def story(c, out, now):
     """The live briefing under the call: where price is, where it's projected, what the backtest says from here, moves by
     interval, nearest gaps/levels, pressure, the bot. Rebuilt every second from the live data."""
@@ -912,39 +916,47 @@ def story(c, out, now):
     end = datetime.fromtimestamp(out["t1"]).strftime("%I:%M %p").lstrip("0") if out.get("t1") else ""
     V, EG = out.get("verdict") or {}, out.get("eng") or {}
     if V.get("side"):
-        L.append(dict(k="🧭", t=f"engine: {V['why']}", tone="up" if V["side"] == "UP" else "dn"))
+        L.append(dict(k="🧭", t=f"engine: {V['why']}", tone="up" if V["side"] == "UP" else "dn",
+                      s=f"{V['side']}" + (f" @ {V['ask'] * 100:.0f}¢" if V.get("ask") else "") + " · final"))
     elif EG:
         lo, hi = EG["win"]
         t = V.get("why") or "no branch fired"
         if EG.get("blocked"): t += " (" + "; ".join(EG["blocked"])[:160] + ")"
         if tl is not None and tl > hi: t += f" · calls open in {tl - hi:.1f} min"
-        L.append(dict(k="🧭", t="engine: " + t, tone=""))
+        L.append(dict(k="🧭", t="engine: " + t, tone="",
+                      s=(f"opens in {tl - hi:.1f} min" if tl is not None and tl > hi else "waiting · " + (V.get("why") or "no branch fired").split(" · ")[0][:40])))
     tt = EG.get("tested")
     if tt: L.append(dict(k="🧪", t=f"tested {tt['days']} days: {tt['right'] * 100:.0f}% right at {tt['ask'] * 100:.0f}¢ avg, {tt['per'] * 100:+.0f}% per $ after fees"
                           + (f", {tt['flip'] * 100:.1f}% flipped" if tt.get("flip") is not None else "") + f", ~{tt['perday']:.0f} calls/day (all coins)"
-                          + (f" · {tt['halves']}" if tt.get("halves") else ""), tone=""))
-    elif EG: L.append(dict(k="🧪", t="engine settings not backtested for this market group yet", tone=""))
+                          + (f" · {tt['halves']}" if tt.get("halves") else ""), tone="",
+                          s=f"{tt['right'] * 100:.0f}% · {tt['per'] * 100:+.0f}%/$ · {tt['days']}d"))
+    elif EG: L.append(dict(k="🧪", t="engine settings not backtested for this market group yet", tone="", s="not backtested"))
     if px and K:
         d = px - K
         L.append(dict(k="📍", t=(f"Pyth ≈ {fnum(px)} (Kalshi-implied, live) " if comm else f"{c} {fnum(px)} ")
                       + f"is {'▲' if d >= 0 else '▼'} {fnum(abs(d), px)} ({abs(out.get('dist_pct', 0)):.2f}%) {'over' if d >= 0 else 'under'} the "
                       + (f"strike {fnum(K)}" if comm else f"{end} target {fnum(K)}") + (f" · {out['z']:+.2f}σ" if out.get("z") is not None else "")
-                      + f" · {max(tl, 0):.1f} min left", tone="up" if d >= 0 else "dn"))
+                      + f" · {max(tl, 0):.1f} min left", tone="up" if d >= 0 else "dn",
+                      s=f"{'▲' if d >= 0 else '▼'} {fnum(abs(d), px)} ({abs(out.get('dist_pct', 0)):.2f}%)" + (f" · {out['z']:+.1f}σ" if out.get("z") is not None else "")))
     if comm and out.get("px_est") is not None:
         L.append(dict(k="🛢" if c in ("WTI", "BRENT", "NATGAS") else "🪙", t=f"futures check: {fnum(out['px_est'])} at Pyth level ({out['est_age'] / 60:.0f} min old, basis {out['basis']:+.3g})"
-                      f" → UP {out['p_fair'] * 100:.0f}% allowing for the delay", tone="up" if out["p_fair"] >= .5 else "dn"))
+                      f" → UP {out['p_fair'] * 100:.0f}% allowing for the delay", tone="up" if out["p_fair"] >= .5 else "dn",
+                      s=f"{fnum(out['px_est'])} → UP {out['p_fair'] * 100:.0f}%"))
     pg = out.get("paxg")
-    if pg: L.append(dict(k="🟡", t=f"PAXG (live gold token) {pg['since_open']:+.3f}% since the window opened → leans {'UP' if pg['since_open'] >= 0 else 'DOWN'}", tone="up" if pg["since_open"] >= 0 else "dn"))
+    if pg: L.append(dict(k="🟡", t=f"PAXG (live gold token) {pg['since_open']:+.3f}% since the window opened → leans {'UP' if pg['since_open'] >= 0 else 'DOWN'}", tone="up" if pg["since_open"] >= 0 else "dn",
+                      s=f"{pg['since_open']:+.3f}% → {'UP' if pg['since_open'] >= 0 else 'DOWN'}"))
     pj = out.get("proj")
     if pj:
         pu = pj["p_up"]; ps = "UP" if pu >= .5 else "DOWN"
         L.append(dict(k="🎯", t=f"projected close {fnum(pj['mid'], px)} (80% range {fnum(pj['lo80'], px)}–{fnum(pj['hi80'], px)}) → {ps} {max(pu, 1 - pu) * 100:.0f}%"
-                      + (f" · Kalshi {ps} at {(out['kmid'] if ps == 'UP' else 1 - out['kmid']) * 100:.0f}¢" if out.get("kmid") is not None else ""), tone="up" if pu >= .5 else "dn"))
+                      + (f" · Kalshi {ps} at {(out['kmid'] if ps == 'UP' else 1 - out['kmid']) * 100:.0f}¢" if out.get("kmid") is not None else ""), tone="up" if pu >= .5 else "dn",
+                      s=f"{fnum(pj['mid'], px)} → {ps} {max(pu, 1 - pu) * 100:.0f}%"))
     zq = out.get("z_fut") if comm else out.get("z")
     bq = bt_query(c, zq, tl)
     if bq:
         L.append(dict(k="📊", t=f"backtest ({bq['days']:.0f} days, {bq['windows']} windows of 1-min {'futures' if comm else 'prices'}): from {zq:+.1f}σ (±{bq['dz']:g}) with "
-                      f"{max(tl - bq['dt'], 0):.0f}-{tl + bq['dt']:.0f} min left, {bq['side']} held {bq['rate'] * 100:.0f}% ({bq['held']} of {bq['n']})", tone="up" if bq["side"] == "UP" else "dn"))
+                      f"{max(tl - bq['dt'], 0):.0f}-{tl + bq['dt']:.0f} min left, {bq['side']} held {bq['rate'] * 100:.0f}% ({bq['held']} of {bq['n']})", tone="up" if bq["side"] == "UP" else "dn",
+                      s=f"{bq['side']} held {bq['rate'] * 100:.0f}% · {bq['n']} cases"))
     elif S[c]["bt"] is None: L.append(dict(k="📊", t="backtest loading (1-min history for this market)…", tone=""))
     r = out.get("ret") or {}; ch = out.get("chart") or {}
     mv = " · ".join(f"{k} {r[n]:+.2f}σ" for k, n in (("1m", "r1"), ("5m", "r5"), ("15m", "r15"), ("1h", "r60")) if r.get(n) is not None)
@@ -966,7 +978,8 @@ def story(c, out, now):
         kf, kw = out.get("kflow") or {}, out.get("kwhales") or []
         t = (f"Kalshi takers {kf['share_up'] * 100:.0f}% UP over 3 min ({usd_s(kf['yes_usd'])} UP / {usd_s(kf['no_usd'])} DOWN)" if kf.get("share_up") is not None else "no Kalshi trades in 3 min")
         if kw: w = kw[0]; t += f" · {'🐋' if w['usd'] >= CWHALE_ALERT else 'big'} {w['side']} {usd_s(w['usd'])} at {w['px'] * 100:.0f}¢ {int(now - w['t'])}s ago"
-        L.append(dict(k="💸", t=t, tone="up" if (kf.get("share_up") or .5) >= .5 else "dn"))
+        L.append(dict(k="💸", t=t, tone="up" if (kf.get("share_up") or .5) >= .5 else "dn",
+                      s=f"Kalshi {kf['share_up'] * 100:.0f}% UP" if kf.get("share_up") is not None else "no trades 3 min"))
     else:
         f1, f5, kf = out.get("flow1") or {}, out.get("flow5") or {}, out.get("kflow") or {}
         t = " · ".join(x for x in (f"Coinbase takers {f1['share'] * 100:.0f}% buy (60 s)" if f1.get("share") is not None else "",
@@ -974,12 +987,21 @@ def story(c, out, now):
                                    f"Kalshi takers {kf['share_up'] * 100:.0f}% UP (3 min)" if kf.get("share_up") is not None else "") if x)
         bg = out.get("big") or []
         if bg: t += f" · whale {bg[0]['side']} {usd_s(bg[0]['usd'])} {int(now - bg[0]['t'])}s ago"
-        if t: L.append(dict(k="💸", t=t, tone="up" if (f1.get("share") or .5) >= .5 else "dn"))
+        if t: L.append(dict(k="💸", t=t, tone="up" if (f1.get("share") or .5) >= .5 else "dn",
+                            s=" · ".join(x for x in (f"{f1['share'] * 100:.0f}% buy" if f1.get("share") is not None else "",
+                                                     f"K {kf['share_up'] * 100:.0f}% UP" if kf.get("share_up") is not None else "") if x) or t[:46]))
     st = S[c]["settled"][-10:]
-    if st: L.append(dict(k="🕘", t="last windows " + "".join("▲" if r["up"] else "▼" for r in st) + f" (oldest → newest) · {sum(r['up'] for r in st)} of {len(st)} UP", tone=""))
+    if st: L.append(dict(k="🕘", t="last windows " + "".join("▲" if r["up"] else "▼" for r in st) + f" (oldest → newest) · {sum(r['up'] for r in st)} of {len(st)} UP", tone="",
+                         s="".join("▲" if r["up"] else "▼" for r in st) + f" · {sum(r['up'] for r in st)}/{len(st)} UP"))
     od = out.get("oldbot") or {}; V = out.get("verdict") or {}
     if od: L.append(dict(k="🤖", t="old bot: " + od["txt"][:200] + (f" · {'agrees with' if od['side'] == V['side'] else 'DIFFERS from'} the engine" if od.get("side") and V.get("side") else ""),
-                         tone="up" if od.get("side") == "UP" else "dn" if od.get("side") == "DOWN" else ""))
+                         tone="up" if od.get("side") == "UP" else "dn" if od.get("side") == "DOWN" else "",
+                         s=(od.get("side") or "no call") + (" · same as engine" if od.get("side") and od.get("side") == V.get("side") else "")))
+    for x in L:                                                  # one-line tile text (tap a tile for the full sentence)
+        x["lab"] = BRIEF_LAB.get(x["k"], "")
+        if not x.get("s"):
+            t = re.sub(r"^(engine|old bot|moves|futures check|last windows):? ", "", x["t"])
+            x["s"] = t.split(" · ")[0][:46] + ("…" if len(t.split(" · ")[0]) > 46 else "")
     return L
 
 

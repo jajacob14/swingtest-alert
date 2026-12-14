@@ -51,7 +51,7 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;bac
 .word.LUP{color:transparent;-webkit-text-stroke:2px var(--g);text-shadow:0 0 18px rgba(61,255,143,.25)}
 .word.LDOWN{color:transparent;-webkit-text-stroke:2px var(--p);text-shadow:0 0 18px rgba(255,46,110,.25)}
 .chip.lean{border-style:dashed;color:var(--t)}
-.vtopic{display:flex;gap:8px;flex-wrap:wrap;align-items:center;border:1px dashed var(--line2);padding:8px 10px;margin-bottom:10px;font-size:12px}
+.vtopic{display:flex;gap:6px;flex-wrap:wrap;align-items:center;border:1px dashed var(--line2);padding:4px 8px;margin-bottom:6px;font-size:12px}
 .word.STAY{background:repeating-linear-gradient(0deg,#a9bdb1 0 3px,#6f8478 3px 5px);-webkit-background-clip:text;background-clip:text;color:transparent}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
 .chip{font-size:10px;letter-spacing:.16em;text-transform:uppercase;border:1px solid var(--line2);padding:3px 8px;color:var(--grey)}
@@ -139,16 +139,19 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;bac
 input.topic{background:#020604;border:1px solid var(--line2);color:var(--t);padding:7px 9px;font:12px var(--mono);width:100%;max-width:280px}
 button{background:var(--g);color:#02140a;border:0;padding:7px 12px;font:800 11px var(--mono);letter-spacing:.14em;cursor:pointer}
 button.link{background:none;color:var(--dim);padding:0;text-decoration:underline;letter-spacing:0;font-weight:400}
-.lagon{border:1px solid var(--a);background:#1a1405;padding:8px 10px;margin-bottom:10px;font-size:12px}
+.lagon{border:1px solid var(--a);background:#1a1405;padding:4px 8px;margin-bottom:6px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lagon b.h{color:var(--a);letter-spacing:.14em}
 .grp{display:flex;gap:0;border:1px solid var(--line2)}
 .grp button{background:transparent;color:var(--dim);border:0;padding:6px 14px;font:800 11px var(--mono);letter-spacing:.2em}
 .grp button.on{background:var(--g);color:#02140a;box-shadow:0 0 14px rgba(61,255,143,.35)}
 .grp button .n{font-weight:400;letter-spacing:0;opacity:.8}
-.story{list-style:none;margin:0 0 10px;padding:0;border-left:2px solid var(--line2)}
-.story li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:4px;padding:3px 0 3px 8px;font-size:12px;line-height:1.45;word-break:break-word}
+.story{list-style:none;margin:0 0 6px;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px}
+.story li{min-width:0;padding:4px 7px;border:1px solid var(--line2);border-radius:4px;cursor:pointer;font-size:12px;line-height:1.35}
+.story li i{display:block;font-style:normal;font-size:9.5px;letter-spacing:.08em;color:var(--dim)}
+.story li b{display:block;font-weight:600;color:var(--t);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .story li.up b{color:var(--g)}.story li.dn b{color:var(--p)}
-.story li b{font-weight:600;color:var(--t)}
+.story li em{display:none;font-style:normal;color:var(--t);opacity:.85;margin-top:3px;word-break:break-word}
+.story li.open{grid-column:1/-1}.story li.open em{display:block}
 .closed{border:1px solid var(--a);color:var(--a);padding:10px 12px;font-size:12px;margin-bottom:10px}
 .hist{display:flex;gap:3px;flex-wrap:wrap;margin-top:8px}.hist i{font-style:normal;font-size:10px;padding:2px 5px;border:1px solid var(--line)}
 .hist i.u{color:var(--g);border-color:var(--gd)}.hist i.d{color:var(--p);border-color:var(--pd)}
@@ -316,6 +319,9 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
  </div>
 </div>
 <script>
+const BOPEN = new Set();
+document.addEventListener("click", e => { const li = e.target.closest && e.target.closest("#story li"); if (!li) return;
+  const id = li.dataset.id; BOPEN.has(id) ? BOPEN.delete(id) : BOPEN.add(id); li.classList.toggle("open"); });
 const $ = id => document.getElementById(id);
 const GROUPS = {crypto: ["BTC","ETH","SOL","XRP","DOGE","BNB","HYPE","ZEC","NEAR"], commodity: ["GOLD","SILVER","WTI","BRENT","COPPER","NATGAS","PALLADIUM","PLATINUM"]};
 const groupOf = c => GROUPS.commodity.includes(c) ? "commodity" : "crypto";
@@ -416,7 +422,8 @@ function render(s) {
   const closed = V.word === "CLOSED" || V.word === "NEXT";
   const w = $("word"); w.className = "word " + (side || "STAY"); w.innerHTML = side ? side : V.word === "CLOSED" ? "CLOSED" : V.word === "NEXT" ? "NEXT<br>WINDOW" : "NO CALL<br>YET";
   $("closedbox").innerHTML = closed ? `<div class="closed">⏸ ${esc(V.why)}</div>` : "";
-  $("story").innerHTML = (s.story || []).map(x => `<li class="${esc(x.tone)}"><span>${esc(x.k)}</span><b>${esc(x.t)}</b></li>`).join("");
+  $("story").innerHTML = (s.story || []).map(x => { const id = x.k + (x.lab || "");
+    return `<li class="${esc(x.tone)}${BOPEN.has(id) ? " open" : ""}" data-id="${esc(id)}"><i>${esc(x.k)} ${esc(x.lab || "")}</i><b>${esc(x.s || x.t)}</b><em>${esc(x.t)}</em></li>`; }).join("");
   $("why").style.display = closed || !V.why || (s.story || []).length ? "none" : "";
   $("vmeta").textContent = coin + (V.called_min ? ` · called min ${V.called_min}` : "");
   const chips = [];
@@ -427,7 +434,7 @@ function render(s) {
   else if (!side && LN) chips.push(`<span class="chip lean">live lean ${esc(LN.side)} ${(LN.p * 100).toFixed(0)}% · ${esc(LN.strength)}${LN.agree ? "" : " · signals split"} · not a bot call</span>`);
   else if (!side) chips.push(`<span class="chip">no branch fired</span>`);
 
-  if (!s.bot_on) { if (!$("topicV") || $("topicV").dataset.g !== group) $("vtopic").innerHTML = `<div class="vtopic"><span class="dim">Show the ${group === "crypto" ? "crypto" : "commodity"} bot's real calls: type the ntfy topic your phone subscribes to for ${group === "crypto" ? "crypto" : "commodity"} alerts</span>
+  if (!s.bot_on) { if (!$("topicV") || $("topicV").dataset.g !== group) $("vtopic").innerHTML = `<div class="vtopic"><span class="dim">${group === "crypto" ? "Crypto" : "Commodity"} bot's ntfy topic (turns on LAG calls):</span>
       <input class="topic" id="topicV" data-g="${group}" placeholder="ntfy topic" autocomplete="off" style="max-width:200px"> <button onclick="saveTopic(document.getElementById('topicV').value)">CONNECT</button></div>`; }
   else $("vtopic").innerHTML = "";
   if (V.ask != null) chips.push(`<span class="chip">ask ${c0(V.ask)}</span>`);
@@ -438,8 +445,7 @@ function render(s) {
   const mn = s.minute != null ? Math.floor(s.minute) : -1;
   $("mins").innerHTML = Array.from({length: 15}, (_, i) => `<i class="${i < mn ? "past" : i === mn ? "now" : ""}${EG.win && 14 - i < EG.win[1] && 15 - i > EG.win[0] ? " lockw" : ""}${V.called_min === i + 1 ? " called" : ""}"></i>`).join("");
   const LG = s.lag;
-  $("lagbox").innerHTML = LG && LG.on ? `<div class="lagon"><b class="h">⏱ LAG · ${esc(LG.side)} ${(LG.disc * 100).toFixed(0)}¢ CHEAP</b> — Kalshi asks <b>${c0(LG.ask)}</b>, the bot's model says <b>${pct(LG.model)}</b>
-     ${LG.since != null ? `· cheap for ${LG.since.toFixed(0)}s` : ""} <span class="dim">· ${esc(s.lag_note || "")}</span></div>` : "";
+  $("lagbox").innerHTML = LG && LG.on ? `<div class="lagon" title="${esc(s.lag_note || "")}"><b class="h">⏱ LAG ${esc(LG.side)} ${(LG.disc * 100).toFixed(0)}¢ cheap</b> · ask <b>${c0(LG.ask)}</b> vs model <b>${pct(LG.model)}</b>${LG.since != null ? ` · ${LG.since.toFixed(0)}s` : ""}</div>` : "";
   const F = V.fired || [];
   $("stack").innerHTML = (EG.branches || ["TREND", "SCORER", "FALLBACK"]).concat(["HOLD"]).map(k => `<span class="s ${F.includes(k) && side ? "on-" + side : !side && EG.lean_branch === k ? "pend" : ""}">${k}</span>`).join('<span class="sep">›</span>')
     + `<span class="rt">THE CALL IS FINAL · NEVER SWITCHES SIDES</span>`;
