@@ -48,6 +48,9 @@ def build():
         kd["c"] = c; out.append(kd)
         print(f"  {m} {c}: {len(kd)} minutes, {kd.ticker.nunique()} windows ({time.time() - t:.0f}s)", flush=True)
     F = pd.concat(out, ignore_index=True).sort_values(["ticker", "ts"]).reset_index(drop=True)
+    for col in ("spx", "strike", "ssv", "tl", "mid", "bid", "ask", "up", "sr5", "r15", "r60", "vr", "tr1", "tr4", "cl"):
+        F[col] = pd.to_numeric(F[col], errors="coerce").astype(float)
+    F = F.dropna(subset=["spx", "strike", "ssv", "mid", "bid", "ask", "up"]); F = F[(F.strike > 0) & (F.spx > 0)].reset_index(drop=True)
     F["z"] = np.log(F.spx / F.strike) / (F.ssv.clip(lower=1e-5) * np.sqrt((F.tl - 0.5).clip(lower=0.25)))
     F["z"] = F.z.clip(-8, 8); F["r5"] = F.sr5
     F["wid"] = F.ticker.astype("category").cat.codes

@@ -21,6 +21,23 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
+import engine as EN
+
+# ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
+EP = {"crypto": EN.load("crypto"), "commodity": EN.load("commodity")}
+try: ENG_INFO = json.load(open(os.path.join(os.path.dirname(os.path.abspath(EN.__file__)), "engine.json")))
+except Exception: ENG_INFO = {}
+ENG_ST, ENG_OUT = {}, {}
+ENG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "engine_calls.json")
+try: ENG_CALLS = json.load(open(ENG_FILE))
+except Exception: ENG_CALLS = []
+ENG_LOCK = threading.Lock()
+
+
+def eng_save():
+    try:
+        with ENG_LOCK: json.dump(ENG_CALLS[-3000:], open(ENG_FILE, "w"))
+    except Exception: pass
 
 KALSHI = "https://api.elections.kalshi.com/trade-api/v2"
 CB = "https://api.exchange.coinbase.com"
@@ -718,6 +735,44 @@ def state(c):
     return out
 
 
+def eng_grade(c):
+    st = {r["t1"]: r["up"] for r in S[c].get("settled") or []}; ch = False
+    for x in ENG_CALLS:
+        if x["c"] == c and x.get("result") is None and x["t1"] in st:
+            x["result"] = "WIN" if st[x["t1"]] == (x["side"] == "UP") else "LOSS"; ch = True
+    if ch: eng_save()
+
+
+def run_engine(c, out, now, comm, age):
+    """One engine step per market every 2 s (not per page request), with the window's state kept between steps."""
+    m = S[c]["mk"]; key = (c, int(m["t1"])); last = ENG_OUT.get(key)
+    if last and now - last[0] < 2: return last[1]
+    kb = out.get("kbook") or {}; r = out.get("ret") or {}; ch = out.get("chart") or {}
+    trn = lambda tf: {"bullish": 1, "bearish": -1}.get((ch.get(tf) or {}).get("trend"), 0)
+    flow = None
+    if comm:
+        kf = out.get("kflow") or {}
+        if kf.get("share_up") is not None and kf.get("n", 0) >= 2: flow = kf["share_up"]
+    else:
+        f1 = out.get("flow1") or {}
+        if f1.get("share") is not None and f1.get("n", 0) >= 5: flow = f1["share"]
+    x = dict(tl=out.get("tl") or 0, z=out.get("z_fut") if comm else out.get("z"), kmid=out.get("kmid"), yb=kb.get("yb"), ya=kb.get("ya"),
+             r1=r.get("r1"), r5=r.get("r5"), r15=r.get("r15"), r60=r.get("r60"), tr1=trn("1h"), tr4=trn("4h"), flow=flow, age=age)
+    st = ENG_ST.setdefault(key, {}); o = EN.step(x, EP[GROUP[c]], st)
+    if o.get("new"):
+        k = o["called"]
+        with ENG_LOCK:
+            ENG_CALLS.append(dict(c=c, t1=int(m["t1"]), tk=m.get("tk"), side=k["side"], branch=k["branch"], ask=k["ask"], tl=round(k["tl"], 2),
+                                  minute=int(max(1, min(15, 15 - k["tl"] + 1))), t=int(now), result=None))
+        eng_save()
+    if o.get("flip"):
+        for xx in ENG_CALLS:
+            if xx["c"] == c and xx["t1"] == int(m["t1"]): xx["flip"] = o["flip"]
+    ENG_OUT[key] = (now, o)
+    for k in [k for k in ENG_ST if k[1] < now - 3600]: ENG_ST.pop(k, None); ENG_OUT.pop(k, None)
+    return o
+
+
 def terminal(c, out, now):
     """Everything the terminal-style page needs beyond the basics: verdict, minute bar, tape, gates, round log, call log."""
     s = S[c]; m = s["mk"]; comm = GROUP[c] == "commodity"
@@ -745,80 +800,67 @@ def terminal(c, out, now):
         q = T.resample(d, 900); h, l, cl = q.h.to_numpy(float), q.l.to_numpy(float), q.c.to_numpy(float)
         tr = np.maximum(h[1:] - l[1:], np.maximum(abs(h[1:] - cl[:-1]), abs(l[1:] - cl[:-1])))
         if len(tr) >= 14: out["atr14"] = float(np.mean(tr[-14:]))
-    # verdict: the bot's call for this round, else a live 🔐 lock or ⏱ lag, else STAY OUT with the reason
+    # verdict: the ENGINE's call (engine.py: selection stack + gate array). The old bot is shown as a second opinion.
+    kb = out.get("kbook") or {}; ya, yb = kb.get("ya"), kb.get("yb")
+    age_p = now - s["px_t"] if s["px_t"] else 99; age_k = now - kb["t"] if kb.get("t") else 99
+    age = age_k if comm else max(age_p, age_k)
+    eng_grade(c)
+    o = run_engine(c, out, now, comm, age); P = EP[GROUP[c]]
+    side = o.get("side"); word = side or "STAY OUT"; fired = [o["branch"]] if side and o.get("branch") else []
+    k = o.get("called") or {}
+    if k.get("flipped"): fired.append("FLIP")
+    why = o.get("why") or ""
     bc, lk, lg = out.get("bot") or {}, out.get("lock") or {}, out.get("lag") or {}
-    fired, word, side, why = [], "STAY OUT", None, ""
-    if bc.get("kind") in ("CALL", "HOLDING", "LOCK", "FLIPPED") and bc.get("side"):
-        side = word = bc["side"]
-        fired.append({"CALL": "MODEL", "HOLDING": "MODEL", "LOCK": "LOCK", "FLIPPED": "FLIP"}[bc["kind"]]); why = bc["line"]
-    elif lk.get("met"):
-        side = word = lk["side"]; fired.append("LOCK"); why = f"lock rule met on live data: {lk['z']:.1f}σ past the target, ask {lk['ask'] * 100:.0f}¢"
-    elif lg.get("on"):
-        side = word = lg["side"]; fired.append("LAG"); why = f"Kalshi asks {lg['ask'] * 100:.0f}¢ for {lg['side']}; the bot's model says {lg['model']:.0%}"
-    else:
-        if bc.get("kind") == "skip": why = "bot: " + bc["line"].split(" · ", 1)[-1]
-        elif bc.get("kind") in ("in play", "no call"): why = "bot: no call yet · " + bc["line"].split(" · ", 1)[-1]
-        elif not topic_on(c): why = "bot not connected: type your ntfy topic above to see its real calls"
-        else: why = "no call from the bot this round yet"
-    # live lean from the data alone (not a bot call): price-vs-target odds, Kalshi's price and the 🎯 projection, averaged
+    if bc.get("kind") in ("CALL", "HOLDING", "LOCK", "FLIPPED") and bc.get("side"): old = dict(side=bc["side"], txt=bc["line"])
+    elif bc.get("kind"): old = dict(side=None, txt=bc["line"])
+    elif not topic_on(c): old = dict(side=None, txt="not connected (type your ntfy topic to compare)")
+    else: old = dict(side=None, txt="no call this round yet")
+    out["oldbot"] = old
+    # live lean from the data alone (not a call): price-vs-target odds, Kalshi's price and the 🎯 projection, averaged
     ps = [x for x in ((out.get("proj") or {}).get("p_up"), out.get("p_fair"), out.get("kmid")) if x is not None]
     lean = None
     if ps:
         pu = float(np.mean(ps)); agree = all((x >= 0.5) == (pu >= 0.5) for x in ps)
         lean = dict(side="UP" if pu >= 0.5 else "DOWN", p=max(pu, 1 - pu), agree=agree, n=len(ps),
                     strength="strong" if agree and max(pu, 1 - pu) >= 0.80 else "leaning" if agree and max(pu, 1 - pu) >= 0.60 else "toss-up")
-    if lg.get("on") and "LAG" not in fired and lg["side"] == side: fired.append("LAG")
     ch = out.get("chart") or {}
-    if side and (ch.get("4h") or {}).get("trend") == ("bullish" if side == "UP" else "bearish"): fired.insert(0, "TREND")
-    first = next((x for x in CALLS.get(c, []) if x["t1"] == int(m["t1"]) and x["branch"] != "flip"), None)
-    kb = out.get("kbook") or {}; ya, yb = kb.get("ya"), kb.get("yb")
     up_side = side == "UP" if side else (out.get("kmid") or 0.5) >= 0.5
-    ask = (ya if up_side else (1 - yb if yb is not None else None)) if ya is not None else None
-    out["verdict"] = dict(word=word, side=side, fired=fired, why=why[:260], ask=ask, called_min=first["minute"] if first else None,
-                          branch=first["branch"] if first else None, lean=lean)
-    # gate array
-    G = []; f1 = out.get("flow1") or {}
+    ask = k.get("ask") if side else ((ya if up_side else (1 - yb if yb is not None else None)) if ya is not None else None)
+    lo, hi = P["win"]
+    out["eng"] = dict(win=[lo, hi], lean=o.get("lean"), lean_branch=None if side else o.get("branch"), blocked=o.get("blocked") or [],
+                      tested=(ENG_INFO.get(GROUP[c]) or {}).get("tested"), cap=P["cap"])
+    out["verdict"] = dict(word=word, side=side, fired=fired, why=why[:260], ask=ask, called_min=int(max(1, min(15, 15 - k["tl"] + 1))) if side else None,
+                          branch=k.get("branch"), lean=lean)
+    mine = [x for x in ENG_CALLS if x["c"] == c and x["t1"] > now - 43200]
+    out["eng_calls"] = mine[::-1][:30]
+    gall = [x for x in ENG_CALLS if GROUP.get(x["c"]) == GROUP[c] and x["t1"] > now - 43200]
+    out["eng_record"] = dict(w=sum(x.get("result") == "WIN" for x in mine), l=sum(x.get("result") == "LOSS" for x in mine),
+                             aw=sum(x.get("result") == "WIN" for x in gall), al=sum(x.get("result") == "LOSS" for x in gall))
+    # gate array: the engine's gates for the side it called (or leans), then extra live checks
+    G = [dict(name=g[0], st=g[1], txt=g[2]) for g in (o.get("gates") or [])]
+    have = {g["name"] for g in G}
     if comm:
-        kf = out.get("kflow") or {}
-        if kf.get("share_up") is not None and kf.get("n", 0) >= 2:
-            bs = kf["share_up"]; heavy = "UP" if bs >= 0.5 else "DOWN"; strong = max(bs, 1 - bs) >= 0.70
-            G.append(dict(name="KALSHI PRESSURE", st=("bad" if side and heavy != side else "warn") if strong else "ok",
-                          txt=f"{bs * 100:.0f}% of Kalshi taker $ bought UP (3 min, {kf['n']} trades)" + (f" · {heavy} pressure" if strong else "")))
-        else: G.append(dict(name="KALSHI PRESSURE", st="idle", txt="no Kalshi trades in the last 3 min"))
-    elif f1.get("share") is not None and f1.get("n", 0) >= 5:
-        bs = f1["share"]; heavy = "UP" if bs >= 0.5 else "DOWN"; strong = max(bs, 1 - bs) >= 0.70
-        G.append(dict(name="PRESSURE", st=("bad" if side and heavy != side else "warn") if strong else "ok",
-                      txt=f"{bs * 100:.1f}% taker buy · {f1['buy'] + f1['sell']:.4g} {c}/60s" + (f" · {heavy} pressure" if strong else "")
-                          + (" · against the call" if strong and side and heavy != side else "")))
-    r1h = (ch.get("1h") or {}).get("trend"); r60 = (out.get("ret") or {}).get("r60")
-    if r1h:
-        against = bool(side) and r1h == ("bearish" if side == "UP" else "bullish")
-        G.append(dict(name="REGIME 1H", st="warn" if against else "ok", txt=r1h + (f" · ret1h {r60:+.2f}σ" if r60 is not None else "") + (" · against the call" if against else "")))
-    if (ch.get("4h") or {}).get("trend"):
-        G.append(dict(name="TREND 4H", st="ok", txt=ch["4h"]["trend"] + (" · with the call" if "TREND" in fired else "")))
-    age_p = now - s["px_t"] if s["px_t"] else 99; age_k = now - kb["t"] if kb.get("t") else 99; age = max(age_p, age_k)
-    if comm:
-        fa = out.get("est_age")
-        G.append(dict(name="DATA FRESHNESS", st="ok" if age_k < 10 else "warn" if age_k < 30 else "bad",
-                      txt=f"Kalshi {age_k:.1f}s · futures {fa / 60:.0f} min old (Yahoo delay)" if fa is not None else f"Kalshi {age_k:.1f}s · futures not loaded"))
         if out.get("p_fair") is not None:
             fs = "UP" if out["p_fair"] >= 0.5 else "DOWN"; agree = not side or fs == side
             G.append(dict(name="FUTURES CHECK", st="ok" if agree else "warn", txt=f"futures ≈ {out['px_est']:.5g} (Pyth level, basis {out['basis']:+.3g}) → UP {out['p_fair'] * 100:.0f}%" + ("" if agree else f" · against {side}")))
         pg = out.get("paxg")
         if pg: G.append(dict(name="PAXG LIVE", st="ok", txt=f"PAXG {pg['px']:,.2f} · {pg['since_open']:+.3f}% this window (24/7 gold token)"))
-    else: G.append(dict(name="DATA FRESHNESS", st="ok" if age < 6 else "warn" if age < 30 else "bad", txt=f"{'fresh' if age < 6 else 'stale'} · price {age_p:.1f}s · Kalshi {age_k:.1f}s"))
-    if ya is not None and yb is not None:
-        spr = ya - yb; ok = spr <= 0.03 and (ask is None or 0.05 <= ask <= 0.95)
-        G.append(dict(name="EXECUTION", st="ok" if ok else "warn", txt=f"spread {spr * 100:.0f}¢" + (f" · ask {ask * 100:.0f}¢" if ask is not None else "") + (" · inside limits" if ok else " · wide or extreme")))
+        fa = out.get("est_age")
+        if "DATA FRESHNESS" not in have: G.append(dict(name="DATA FRESHNESS", st="ok" if age_k < 10 else "warn", txt=f"Kalshi {age_k:.1f}s"))
+        if fa is not None: G.append(dict(name="FUTURES AGE", st="ok", txt=f"futures {fa / 60:.0f} min old (Yahoo delay, allowed for)"))
+    if (ch.get("4h") or {}).get("trend"):
+        G.append(dict(name="TREND 4H", st="ok", txt=ch["4h"]["trend"] + (" · with the call" if side and ch["4h"]["trend"] == ("bullish" if side == "UP" else "bearish") else "")))
     if lk:
         G.append(dict(name="LOCK RULE", st="ok" if lk["met"] else "idle", txt=f"{lk['side']} {lk['z']:.2f}σ (needs 2.5) · {out['tl']:.1f} min left (3-8) · ask {lk['ask'] * 100:.0f}¢ (80-97)" + (" · MET" if lk["met"] else "")))
     if lg.get("model") is not None:
-        G.append(dict(name="LAG", st="ok" if lg.get("on") else "idle", txt=f"{lg['side']} {lg['disc'] * 100:+.0f}¢ under the bot's model {lg['model']:.0%}" + ("" if lg.get("tested") else " · UP lags untested")))
+        G.append(dict(name="OLD-BOT LAG", st="ok" if lg.get("on") else "idle", txt=f"{lg['side']} {lg['disc'] * 100:+.0f}¢ under the old bot's model {lg['model']:.0%}"))
+    if old["side"]:
+        G.append(dict(name="OLD BOT", st="ok" if not side or old["side"] == side else "warn", txt=f"old bot says {old['side']}" + ("" if not side or old["side"] == side else f" · engine says {side}")))
     cs = out.get("consistency")
-    if cs: G.append(dict(name="CALL CHECK", st="bad" if cs["warn"] else "ok", txt="; ".join(cs["warn"]) if cs["warn"] else f"live data backs {cs['side']}"))
+    if cs: G.append(dict(name="OLD-BOT CHECK", st="bad" if cs["warn"] else "ok", txt="; ".join(cs["warn"]) if cs["warn"] else f"live data backs {cs['side']}"))
     bk = out.get("book")
     if bk: G.append(dict(name="BOOK", st="warn" if (bk["fake_buy"] + bk["fake_sell"]) else "ok", txt=f"{'buy' if bk['imb'] >= 0 else 'sell'} side heavier {abs(bk['imb']) * 100:.0f}% near price · pulled walls {bk['fake_buy']} buy / {bk['fake_sell']} sell"))
-    if out.get("sigma_usd"): G.append(dict(name="SIGMA", st="ok", txt=f"{out['sigma_usd']:.4g} to the close" + (f" · ATR14 (15m) {out['atr14']:.4g}" if out.get("atr14") else "")))
+    if out.get("sigma_usd") and "SIGMA" not in have: G.append(dict(name="SIGMA", st="ok", txt=f"{out['sigma_usd']:.4g} to the close" + (f" · ATR14 (15m) {out['atr14']:.4g}" if out.get("atr14") else "")))
     out["gates"] = G
     if cs and cs["warn"]:
         for w in cs["warn"]: ev(c, m["tk"], now, "⚠ " + w)
@@ -839,6 +881,19 @@ def story(c, out, now):
     interval, nearest gaps/levels, pressure, the bot. Rebuilt every second from the live data."""
     L = []; comm = GROUP[c] == "commodity"; px, K, tl = out.get("px"), out.get("strike"), out.get("tl")
     end = datetime.fromtimestamp(out["t1"]).strftime("%I:%M %p").lstrip("0") if out.get("t1") else ""
+    V, EG = out.get("verdict") or {}, out.get("eng") or {}
+    if V.get("side"):
+        L.append(dict(k="🧭", t=f"engine: {V['why']}", tone="up" if V["side"] == "UP" else "dn"))
+    elif EG:
+        lo, hi = EG["win"]
+        t = V.get("why") or "no branch fired"
+        if EG.get("blocked"): t += " (" + "; ".join(EG["blocked"])[:160] + ")"
+        if tl is not None and tl > hi: t += f" · calls open in {tl - hi:.1f} min"
+        L.append(dict(k="🧭", t="engine: " + t, tone=""))
+    tt = EG.get("tested")
+    if tt: L.append(dict(k="🧪", t=f"engine backtest (newer {tt['days']} days, unseen when tuning): {tt['right'] * 100:.1f}% right at {tt['ask'] * 100:.0f}¢ avg, "
+                          f"{tt['per'] * 100:+.1f}% per $ after fees, {tt['flip'] * 100:.1f}% flipped, {tt['perday']:.0f} calls/day", tone=""))
+    elif EG: L.append(dict(k="🧪", t="engine settings not backtested for this market group yet", tone=""))
     if px and K:
         d = px - K
         L.append(dict(k="📍", t=(f"Pyth ≈ {fnum(px)} (Kalshi-implied, live) " if comm else f"{c} {fnum(px)} ")
@@ -892,15 +947,9 @@ def story(c, out, now):
         if t: L.append(dict(k="💸", t=t, tone="up" if (f1.get("share") or .5) >= .5 else "dn"))
     st = S[c]["settled"][-10:]
     if st: L.append(dict(k="🕘", t="last windows " + "".join("▲" if r["up"] else "▼" for r in st) + f" (oldest → newest) · {sum(r['up'] for r in st)} of {len(st)} UP", tone=""))
-    V = out.get("verdict") or {}; bc = out.get("bot") or {}
-    if not topic_on(c): L.append(dict(k="🤖", t="bot: not connected (type the ntfy topic above)", tone=""))
-    elif V.get("side"):
-        ln = V.get("lean") or {}
-        L.append(dict(k="🤖", t=f"bot: {', '.join(V['fired']) or 'call'} {V['side']}" + (f" at {V['ask'] * 100:.0f}¢" if V.get("ask") else "")
-                      + (f" (called min {V['called_min']})" if V.get("called_min") else "")
-                      + (f" · live data {'agrees' if ln.get('side') == V['side'] else 'DISAGREES'} ({ln['side']} {ln['p'] * 100:.0f}%)" if ln else ""), tone="up" if V["side"] == "UP" else "dn"))
-    elif bc: L.append(dict(k="🤖", t="bot: " + bc["line"][:200], tone=""))
-    else: L.append(dict(k="🤖", t="bot: no line for this market this round yet", tone=""))
+    od = out.get("oldbot") or {}; V = out.get("verdict") or {}
+    if od: L.append(dict(k="🤖", t="old bot: " + od["txt"][:200] + (f" · {'agrees with' if od['side'] == V['side'] else 'DIFFERS from'} the engine" if od.get("side") and V.get("side") else ""),
+                         tone="up" if od.get("side") == "UP" else "dn" if od.get("side") == "DOWN" else ""))
     return L
 
 

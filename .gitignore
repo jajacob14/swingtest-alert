@@ -1,3 +1,5 @@
 __pycache__/
 *.zip
 dashboard/ntfy_topic.txt
+dashboard/ntfy_topic_commodity.txt
+dashboard/engine_calls.json

@@ -71,6 +71,9 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;bac
 .stack .s{font-size:10px;letter-spacing:.18em;padding:4px 10px;border:1px solid var(--line);color:var(--dim2)}
 .stack .s.on-UP{background:var(--g);color:#02140a;border-color:var(--g);font-weight:800;box-shadow:0 0 12px rgba(61,255,143,.45)}
 .stack .s.on-DOWN{background:var(--p);color:#fff;border-color:var(--p);font-weight:800;box-shadow:0 0 12px rgba(255,46,110,.45)}
+.stack .s.pend{border-style:dashed;color:var(--t)}
+.lt button{font:inherit;font-size:9px;letter-spacing:.14em;background:none;border:1px solid var(--line);color:var(--dim);padding:2px 7px;margin-right:4px;cursor:pointer}
+.lt button.on{color:var(--t);border-color:var(--t)}
 .stack .sep{color:var(--dim2)}
 .stack .rt{margin-left:auto;font-size:10px;letter-spacing:.14em;color:var(--dim)}
 .sp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
@@ -178,13 +181,13 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
         <ul class="story" id="story"></ul>
         <div class="why" id="why">—</div>
         <div class="mins" id="mins"></div>
-        <div class="mlab"><span>MIN 1</span><span>⭐ BOT CALLS FROM 7 MIN LEFT · 🔐 LOCKS 3-8 MIN LEFT</span><span>MIN 15 · CLOSE</span></div>
+        <div class="mlab"><span>MIN 1</span><span id="mlabw">ENGINE CALL WINDOW</span><span>MIN 15 · CLOSE</span></div>
       </div>
     </div>
   </section>
 
   <section class="pnl">
-    <div class="ph"><b>Selection stack</b><i>your bot + live data</i></div>
+    <div class="ph"><b>Selection stack</b><i>engine · first branch that fires makes the call</i></div>
     <div class="stack" id="stack"></div>
   </section>
 
@@ -280,7 +283,7 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
   </section>
 
   <section class="pnl">
-    <div class="ph"><b>Call log</b><i class="rec" id="rec"></i></div>
+    <div class="ph"><b>Call log</b><span class="lt"><button id="lgE" class="on" onclick="setLog('E')">ENGINE</button><button id="lgB" onclick="setLog('B')">OLD BOT</button></span><i class="rec" id="rec"></i></div>
     <div class="scroll"><table class="log"><thead><tr><th>Round</th><th>Call</th><th>Branch</th><th>Ask</th><th>Peak</th><th>Min</th><th>Result</th></tr></thead><tbody id="calls"></tbody></table></div>
     <div class="foot">The bot's ⭐ calls, 🔐 locks, 🚨 flips and ⏱ lags from your ntfy channel (last 12 h, then live). Peak = the best price you could have sold at after the call (TP90 = it reached 90¢). Result = how Kalshi settled.</div>
   </section>
@@ -398,7 +401,11 @@ function tape(s) {
     <circle cx="${X(last[0])}" cy="${Y(last[1])}" r="3.5" fill="#fff"/>`;
 }
 
+let logSrc = "E";
+try { logSrc = localStorage.getItem("logSrc") || "E"; } catch (e) {}
+function setLog(v) { logSrc = v; try { localStorage.setItem("logSrc", v); } catch (e) {} if (window.lastS) render(window.lastS); }
 function render(s) {
+  window.lastS = s;
   const V = s.verdict || {word: "STAY OUT", fired: []}, side = V.side;
   $("tk").textContent = s.tk || "—"; $("minute").textContent = s.minute != null ? Math.min(15, s.minute).toFixed(1) : "—";
   const LN = V.lean, showLean = !side && LN && LN.strength !== "toss-up";
@@ -410,7 +417,9 @@ function render(s) {
   $("vmeta").textContent = coin + (V.called_min ? ` · called min ${V.called_min}` : "");
   const chips = [];
   (V.fired || []).forEach(f => chips.push(`<span class="chip ${f === "TREND" ? "" : "f-" + side}">${esc(f)}</span>`));
+  const EG = s.eng || {};
   if (V.called_min) chips.push(`<span class="chip lk">● called min ${V.called_min} · holds this round</span>`);
+  else if (!side && EG.lean) chips.push(`<span class="chip lean">${esc(EG.lean_branch || "")} → ${esc(EG.lean)}${(EG.blocked || []).length ? " · blocked" : " · waiting for the call window"}</span>`);
   else if (!side && LN) chips.push(`<span class="chip lean">live lean ${esc(LN.side)} ${(LN.p * 100).toFixed(0)}% · ${esc(LN.strength)}${LN.agree ? "" : " · signals split"} · not a bot call</span>`);
   else if (!side) chips.push(`<span class="chip">no branch fired</span>`);
   if (side && LN) chips.push(`<span class="chip lean">live data ${esc(LN.side)} ${(LN.p * 100).toFixed(0)}%${LN.side === side ? " · agrees" : " · DISAGREES"}</span>`);
@@ -418,15 +427,17 @@ function render(s) {
       <input class="topic" id="topicV" data-g="${group}" placeholder="ntfy topic" autocomplete="off" style="max-width:200px"> <button onclick="saveTopic(document.getElementById('topicV').value)">CONNECT</button></div>`; }
   else $("vtopic").innerHTML = "";
   if (V.ask != null) chips.push(`<span class="chip">ask ${c0(V.ask)}</span>`);
+  const OB = s.oldbot; if (OB && OB.side) chips.push(`<span class="chip ${OB.side === side || !side ? "" : "lean"}">old bot ${OB.side === "UP" ? "▲" : "▼"} ${esc(OB.side)}${side && OB.side !== side ? " · differs" : ""}</span>`);
+  if (EG.win) $("mlabw").textContent = `⭐ ENGINE CALLS ${EG.win[1]}→${EG.win[0]} MIN LEFT · CAP ${Math.round(EG.cap * 100)}¢`;
   $("chips").innerHTML = chips.join("");
   $("why").textContent = V.why || "—";
   const mn = s.minute != null ? Math.floor(s.minute) : -1;
-  $("mins").innerHTML = Array.from({length: 15}, (_, i) => `<i class="${i < mn ? "past" : i === mn ? "now" : ""}${i >= 7 && i <= 11 ? " lockw" : ""}${V.called_min === i + 1 ? " called" : ""}"></i>`).join("");
+  $("mins").innerHTML = Array.from({length: 15}, (_, i) => `<i class="${i < mn ? "past" : i === mn ? "now" : ""}${EG.win && 14 - i < EG.win[1] && 15 - i > EG.win[0] ? " lockw" : ""}${V.called_min === i + 1 ? " called" : ""}"></i>`).join("");
   const LG = s.lag;
   $("lagbox").innerHTML = LG && LG.on ? `<div class="lagon"><b class="h">⏱ LAG · ${esc(LG.side)} ${(LG.disc * 100).toFixed(0)}¢ CHEAP</b> — Kalshi asks <b>${c0(LG.ask)}</b>, the bot's model says <b>${pct(LG.model)}</b>
      ${LG.since != null ? `· cheap for ${LG.since.toFixed(0)}s` : ""} <span class="dim">· ${esc(s.lag_note || "")}</span></div>` : "";
   const F = V.fired || [];
-  $("stack").innerHTML = ["TREND", "MODEL", "LAG", "LOCK", "FLIP"].map(k => `<span class="s ${F.includes(k) && side ? "on-" + side : ""}">${k}</span>`).join('<span class="sep">›</span>')
+  $("stack").innerHTML = ["TREND", "SCORER", "LAG", "RETEST", "FALLBACK", "FLIP"].map(k => `<span class="s ${F.includes(k) && side ? "on-" + side : !side && EG.lean_branch === k ? "pend" : ""}">${k}</span>`).join('<span class="sep">›</span>')
     + `<span class="rt">FIRST CALL HOLDS · 🚨 ON FLIPS</span>`;
   const comm = group === "commodity";
   $("spl").textContent = comm ? `${coin} · PYTH ≈ (KALSHI-IMPLIED, LIVE)` : coin + " SPOT"; $("spsrc").textContent = comm ? `settles on Pyth's 1-min close · per ${s.unit || ""}` : `coinbase ${coin}-usd`;
@@ -511,14 +522,18 @@ function render(s) {
   const nb = (s.gates || []).filter(g => g.st === "bad").length, nw = (s.gates || []).filter(g => g.st === "warn").length;
   $("gmeta").textContent = `${nb} against · ${nw} caution`;
   $("events").innerHTML = (s.events || []).length ? s.events.slice().reverse().map(e => `<div><em>min ${e.minute}:</em> ${esc(e.text)}</div>`).join("") : "<em>nothing yet this round</em>";
-  const rc = s.record || {w: 0, l: 0}, n = rc.w + rc.l;
-  $("rec").innerHTML = `<span class="up">W ${rc.w}</span> · <span class="dn">L ${rc.l}</span>` + (n ? ` · ${(rc.w / n * 100).toFixed(0)}%` : "") + (s.record_all ? ` <span class="dim">· all coins ${s.record_all.w}-${s.record_all.l}</span>` : "");
-  $("calls").innerHTML = (s.calls || []).map(x => {
+  const ER = s.eng_record || {w: 0, l: 0, aw: 0, al: 0};
+  const rc = logSrc === "E" ? {w: ER.w, l: ER.l} : (s.record || {w: 0, l: 0}), n = rc.w + rc.l;
+  const ra = logSrc === "E" ? {w: ER.aw, l: ER.al} : s.record_all;
+  $("rec").innerHTML = `<span class="up">W ${rc.w}</span> · <span class="dn">L ${rc.l}</span>` + (n ? ` · ${(rc.w / n * 100).toFixed(0)}%` : "") + (ra ? ` <span class="dim">· all ${group === "crypto" ? "coins" : "markets"} ${ra.w}-${ra.l} (12 h)</span>` : "");
+  $("lgE").className = logSrc === "E" ? "on" : ""; $("lgB").className = logSrc === "B" ? "on" : "";
+  const CL = logSrc === "E" ? (s.eng_calls || []).map(x => Object.assign({}, x, {branch: x.branch + (x.flip ? " · 🚨" + x.flip : "")})) : (s.calls || []);
+  $("calls").innerHTML = CL.map(x => {
     const rd = x.tk ? x.tk.split("-").slice(1).join("-") : fmtT(x.t1);
     const tp = x.peak != null && x.peak >= .9;
     const res = x.result === "WIN" ? `<span class="pill w">WIN${tp ? " TP90" : ""}</span>` : x.result === "LOSS" ? `<span class="pill l">LOSS${tp ? " · TP90 HIT" : ""}</span>` : `<span class="pill o">${x.t1 > Date.now() / 1000 ? "OPEN" : "SETTLING"}</span>`;
     return `<tr><td>${esc(rd)}</td><td class="${cls(x.side)}">${x.side === "UP" ? "▲ UP" : "▼ DOWN"}</td><td>${esc(x.branch)}</td><td>${c0(x.ask)}</td><td>${x.peak != null ? (x.peak * 100).toFixed(1) + "¢" : "—"}</td><td>${x.minute}</td><td>${res}</td></tr>`;
-  }).join("") || `<tr><td colspan="7" class="dim">${s.bot_on ? "no calls in the last 12 h for " + coin : "connect the " + (group === "crypto" ? "crypto" : "commodity") + " ntfy topic (top of the page) to load the bot's calls"}</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="dim">${logSrc === "E" ? "no engine calls for " + coin + " yet: they are logged on this computer from when the dashboard is running" : s.bot_on ? "no calls in the last 12 h for " + coin : "connect the " + (group === "crypto" ? "crypto" : "commodity") + " ntfy topic (top of the page) to load the bot's calls"}</td></tr>`;
   const Tr = s.chart || {}, tw = r => !r ? "—" : `<span class="${r.trend === "bullish" ? "up" : r.trend === "bearish" ? "dn" : "dim"}">${r.trend === "bullish" ? "▲ bullish" : r.trend === "bearish" ? "▼ bearish" : "↔ mixed"}</span>`;
   $("trend").innerHTML = `<div class="rowkv"><span>4h</span><b>${tw(Tr["4h"])}</b></div><div class="dim" style="font-size:11px">${esc((Tr["4h"] || {}).txt || "")}</div>
     <div class="rowkv"><span>1h</span><b>${tw(Tr["1h"])}</b></div><div class="dim" style="font-size:11px">${esc((Tr["1h"] || {}).txt || "")}</div>`;

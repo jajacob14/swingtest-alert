@@ -115,6 +115,7 @@ def step(x, p, st):
         b = branch(x, side, p, st)
         if b: cand.append((side, b))
     if not cand:
+        if x.get("kmid") is not None: out["gates"] = gates(x, "UP" if x["kmid"] >= 0.5 else "DOWN", p)
         out["why"] = "no branch fired" + ("" if lo <= tl <= hi else f" · calls open from {hi:g} to {lo:g} min left"); return out
     side, b = max(cand, key=lambda t: _sides(x)[t[0]]["k"] or 0)
     G = gates(x, side, p); out["gates"] = G; bad = [g for g in G if g[1] == "bad"]
