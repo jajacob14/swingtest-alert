@@ -40,7 +40,8 @@ jobs = [(c, d) for c in sorted(F.c.unique()) if c in SYM for d in days]
 with ThreadPoolExecutor(12) as ex: raw = [x for x in ex.map(lambda a: one(*a), jobs) if x is not None]
 B = pd.concat(raw, ignore_index=True)
 print(f"book snapshots: {len(B):,} rows from {len(raw)} of {len(jobs)} coin-days · {time.time() - t0:.0f}s", flush=True)
-B["ts"] = (pd.to_datetime(B.timestamp).astype("int64") // 10**9).astype(float)
+B["ts"] = ((pd.to_datetime(B.timestamp) - pd.Timestamp("1970-01-01")) // pd.Timedelta("1s")).astype(float)   # unit-safe (pandas may parse to µs)
+print(f"book time range {time.strftime('%m-%d %H:%M', time.gmtime(B.ts.min()))} → {time.strftime('%m-%d %H:%M', time.gmtime(B.ts.max()))} · Kalshi {time.strftime('%m-%d %H:%M', time.gmtime(F.ts.min()))} → {time.strftime('%m-%d %H:%M', time.gmtime(F.ts.max()))}", flush=True)
 W = B.pivot_table(index=["c", "ts"], columns="percentage", values="notional", aggfunc="last").reset_index()
 W.columns = [str(x) for x in W.columns]
 def imb(lo, hi): return (W[lo] - W[hi]) / (W[lo] + W[hi])
@@ -53,6 +54,7 @@ W = W[["c", "ts", "i02", "i1", "i2", "i1_5", "pull_a", "pull_b"]].replace([np.in
 
 F = F.sort_values("ts"); F["ts"] = F.ts.astype(float)
 F = pd.merge_asof(F, W.sort_values("ts"), on="ts", by="c", tolerance=60, direction="backward")
+print(f"matched book rows: {F.i1.notna().sum():,} of {len(F):,}", flush=True)
 F = F.dropna(subset=["i1", "i02"]).copy()
 F["res"] = F.up.astype(int)
 dd = sorted(F.day.unique()); cut = dd[len(dd) // 2]
