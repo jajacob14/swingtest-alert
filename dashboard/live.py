@@ -56,8 +56,22 @@ def ts_of(s):
     except Exception: return 0.0
 
 
+KLOCK = threading.Lock(); KNEXT = [0.0]
+KGAP = float(os.getenv("KALSHI_GAP", 0.15))          # ≤ ~6-7 Kalshi requests a second across all coins (it answers 429 above its limit)
+
+
 def get(url, **p):
-    r = H.get(url, params=p, timeout=8); r.raise_for_status(); return r.json()
+    kal = url.startswith(KALSHI)
+    for i in range(3):
+        if kal:
+            with KLOCK:
+                w = KNEXT[0] - time.time(); KNEXT[0] = max(KNEXT[0], time.time()) + KGAP
+            if w > 0: time.sleep(w)
+        r = H.get(url, params=p, timeout=8)
+        if r.status_code == 429 and i < 2:
+            with KLOCK: KNEXT[0] = max(KNEXT[0], time.time() + 2 * (i + 1))
+            continue
+        r.raise_for_status(); return r.json()
 
 
 def focused(c): return time.time() - FOCUS.get(c, 0) < 15
@@ -304,6 +318,7 @@ def settle_loop():
                     x["tk"] = m_["ticker"]; x["result"] = "WIN" if (m_["result"] == "yes") == (x["side"] == "UP") else "LOSS"
                     try: x["peak"] = peak_after(c, x)
                     except Exception: pass
+                if S[c]["err"].startswith("results:"): S[c]["err"] = ""
             except Exception as e: S[c]["err"] = f"results: {str(e)[:80]}"
         time.sleep(60)
 
@@ -606,7 +621,7 @@ class Handler(BaseHTTPRequestHandler):
 def start():
     threading.Thread(target=cb_stream, daemon=True).start(); threading.Thread(target=settle_loop, daemon=True).start()
     for c in COINS:
-        loop(cb_ticker, 2, 5, c); loop(k_market, 5, 5, c); loop(k_book, 2, 6, c); loop(cb_candles, 15, 60, c)
+        loop(cb_ticker, 2, 5, c); loop(k_market, 5, 10, c); loop(k_book, 2, 8, c); loop(cb_candles, 15, 60, c)
         loop(cb_book, 2, None, c); loop(cb_trades, 2, None, c); loop(k_trades, 4, None, c); loop(kr_trades, 4, None, c)
     t = os.getenv("NTFY_TOPICS", "").split(",")[0].strip()
     if not t and os.path.exists(TOPIC_FILE): t = open(TOPIC_FILE).read().strip()
