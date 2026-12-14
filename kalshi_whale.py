@@ -1613,13 +1613,13 @@ def box_refresh():
                 elif c in T.YF: d1 = T.yahoo_bars(T.YF[c], "5m", 2); tfs = (("5m", d1, 6), ("15m", T.resample(d1, 900), 3))
                 else: continue
                 if len(d1) < 60: continue
-                bx, sw, lows_highs = [], 0, (None, None)
+                bx, sw, lows_highs, sn0 = [], 0, (None, None), {}
                 for k_, (tf, d, n) in enumerate(tfs):
                     sn = T.boxes(d, tf, n_sw=n, snaps=[now]).get(now) or {}
                     bx += sn.get("boxes", []); sw = sw or sn.get("sweep", 0)
-                    if k_ == 0 and sn: lows_highs = (sn.get("swl"), sn.get("swh"))
+                    if k_ == 0 and sn: lows_highs = (sn.get("swl"), sn.get("swh")); sn0 = dict(sn, tf=tf)
                 g = float(np.median(np.diff(d1.ts.values))); done = d1[d1.ts + g <= now]
-                out[c] = dict(boxes=bx, sweep=sw, sw=lows_highs, px=float(done.c.iloc[-1]) if len(done) else None,
+                out[c] = dict(boxes=bx, sweep=sw, sw=lows_highs, snap=sn0, px=float(done.c.iloc[-1]) if len(done) else None,
                               opens=dict(zip(d1.ts.astype(int), d1.o)))
             except Exception as e: _BOX["err"] = f"{c}: {e}"
             time.sleep(0.2)
@@ -1653,6 +1653,11 @@ def box_sub(c, q, up):
     if ahead: bits.append(f"⚠ {nm(ahead[-1])} just ahead")
     if rd.get("inside"): bits.append(f"price inside a {'demand' if rd['inside'] > 0 else 'supply'} box")
     if r.get("sweep"): bits.append("swept the lows and reclaimed" if r["sweep"] > 0 else "swept the highs and rejected")
+    sn = r.get("snap") or {}; now_ = time.time()
+    if st and q.get("t1") and (ln := T.tline(sn.get("lows") if up else sn.get("highs"), now_)) and (le := T.tline(sn.get("lows") if up else sn.get("highs"), q["t1"])):
+        lr = T.line_read(sn, now_, q["t1"], px, st, up); nm_ = "support" if up else "resistance"
+        bits.append(f"📐 {sn.get('tf', '')} {nm_} line {'rising' if ln[1] > 0 else 'falling'} at {sfmt(ln[0])} ({lr.get('line')})"
+                    f" · ~{sfmt(le[0])} by the close, " + (("stays above" if up else "stays below") if (le[0] - st) * (1 if up else -1) > 0 else ("drops below" if up else "rises above")) + " the target")
     if not bits:
         nb = sorted(r["boxes"], key=lambda b: min(abs(b[2] - px), abs(b[3] - px)))[:1]
         if nb: bits.append(f"nearest {nm(nb[0])}")
