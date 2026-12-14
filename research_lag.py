@@ -14,6 +14,7 @@ P = lambda *a: print(*a, flush=True)
 fee = lambda a: np.ceil(np.round(7 * np.clip(a, .01, .99) * (1 - np.clip(a, .01, .99)), 6)) / 100
 Phi = lambda z: 0.5 * (1 + np.vectorize(math.erf)(np.asarray(z, float) / math.sqrt(2)))
 THS = (0.05, 0.08, 0.10, 0.15, 0.20)
+PARTS = os.getenv("LAG_PARTS", "ABC")
 
 
 def res(G):
@@ -66,11 +67,11 @@ X = X[(X.px >= 0.03) & (X.px <= 0.97)]; X["day"] = pd.to_datetime(X.ts, unit="s"
 outcome = kd.groupby("ticker").agg(up=("up", "last"), strike=("strike", "last"), cl=("cl", "last"))
 ssv = kd[["ticker", "ts", "ssv"]].rename(columns={"ticker": "tk"}); ssv["tk"] = ssv.tk.astype(str); ssv["ts"] = ssv.ts.astype(float)
 outcome.index = outcome.index.astype(str)
-report(X, f"A · {K.PROFILE} minute logs (spot can be a minute stale)")
+if "A" in PARTS: report(X, f"A · {K.PROFILE} minute logs (spot can be a minute stale)")
 
 # ---------------- B. 2-second tick log ----------------
 p = f"{K.DATA}/ticks.csv.gz"
-d = K.read_gz(p) if os.path.exists(p) else pd.DataFrame()
+d = K.read_gz(p) if os.path.exists(p) and "B" in PARTS else pd.DataFrame()
 if len(d):
     for c in ("ts", "yb", "ya", "spot"): d[c] = pd.to_numeric(d[c], errors="coerce")
     d = d.dropna(subset=["ts", "yb", "ya", "spot"]).sort_values("ts"); d["tk"] = d.tk.astype(str)
@@ -101,6 +102,7 @@ if os.path.exists(pl):
     q = K.read_gz(pl, list(K.PRED_COLS))
     for k in ("t", "t1", "tl", "up", "p", "mid", "px", "won"): q[k] = pd.to_numeric(q[k], errors="coerce")
     q = q.dropna(subset=["won", "up", "px", "p"])
+    q = q[~q.st.astype(str).str.startswith(("holding", "flipped", "lock"))]     # those rows carry the price paid earlier, not the live ask
     if len(q):
         q["fs"] = np.where(q.up == 1, q.p, 1 - q.p)
         C = pd.DataFrame(dict(tk=q.tk, c=q.c, ts=q.t, tl=q.tl, side=np.where(q.up == 1, 1, -1), disc=q.fs - q.px, px=q.px, fs=q.fs,
