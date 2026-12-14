@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-14.2 · compact call card · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-14.3 · compact call card · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
@@ -766,6 +766,15 @@ def run_engine(c, out, now, comm, age):
     if "call" not in st:                                         # dashboard restarted mid-window: the call it made stays
         old = next((y for y in ENG_CALLS if y["c"] == c and y["t1"] == key[1]), None)
         if old: st["call"] = dict(side=old["side"], branch=old["branch"], tl=old["tl"], ask=old["ask"], k=None, fair=None)
+    if "call" not in st and GROUP[c] == "crypto":                # the phone bot's ⭐ ⏱ LAG call (same tested rule, checked every minute)
+        bc = next((y for y in CALLS.get(c, []) if y["t1"] == key[1] and y["branch"] == "model+lag" and y.get("ask")), None)
+        if bc:                                                   # becomes this window's call here too, at the bot's price, so phone and page match
+            tl_ = round(max(0.0, (key[1] - bc["t"]) / 60), 2)
+            st["call"] = dict(side=bc["side"], branch="LAG", tl=tl_, ask=bc["ask"], k=None, fair=None)
+            with ENG_LOCK:
+                ENG_CALLS.append(dict(c=c, t1=key[1], tk=m.get("tk"), side=bc["side"], branch="LAG", ask=bc["ask"], tl=tl_,
+                                      minute=int(max(1, min(15, 15 - tl_ + 1))), t=int(bc["t"]), result=None, src="bot"))
+            eng_save(); ev(c, None, now, f"🧭 took the bot's ⭐ LAG call: {bc['side']} at {bc['ask'] * 100:.0f}¢", t1=key[1])
     o = EN.step(x, EP[GROUP[c]], st)
     if o.get("new"):
         k = o["called"]
