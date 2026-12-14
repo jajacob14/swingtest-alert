@@ -438,7 +438,7 @@ function render(s) {
   $("lagbox").innerHTML = LG && LG.on ? `<div class="lagon"><b class="h">⏱ LAG · ${esc(LG.side)} ${(LG.disc * 100).toFixed(0)}¢ CHEAP</b> — Kalshi asks <b>${c0(LG.ask)}</b>, the bot's model says <b>${pct(LG.model)}</b>
      ${LG.since != null ? `· cheap for ${LG.since.toFixed(0)}s` : ""} <span class="dim">· ${esc(s.lag_note || "")}</span></div>` : "";
   const F = V.fired || [];
-  $("stack").innerHTML = ["TREND", "SCORER", "LAG", "RETEST", "FALLBACK", "HOLD"].map(k => `<span class="s ${F.includes(k) && side ? "on-" + side : !side && EG.lean_branch === k ? "pend" : ""}">${k}</span>`).join('<span class="sep">›</span>')
+  $("stack").innerHTML = (EG.branches || ["TREND", "SCORER", "FALLBACK"]).concat(["HOLD"]).map(k => `<span class="s ${F.includes(k) && side ? "on-" + side : !side && EG.lean_branch === k ? "pend" : ""}">${k}</span>`).join('<span class="sep">›</span>')
     + `<span class="rt">THE CALL IS FINAL · NEVER SWITCHES SIDES</span>`;
   const comm = group === "commodity";
   $("spl").textContent = comm ? `${coin} · PYTH ≈ (KALSHI-IMPLIED, LIVE)` : coin + " SPOT"; $("spsrc").textContent = comm ? `settles on Pyth's 1-min close · per ${s.unit || ""}` : `coinbase ${coin}-usd`;

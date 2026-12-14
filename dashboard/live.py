@@ -829,7 +829,7 @@ def terminal(c, out, now):
     ask = k.get("ask") if side else ((ya if up_side else (1 - yb if yb is not None else None)) if ya is not None else None)
     lo, hi = P["win"]
     out["eng"] = dict(win=[lo, hi], lean=o.get("lean"), lean_branch=None if side else o.get("branch"), blocked=o.get("blocked") or [],
-                      tested=(ENG_INFO.get(GROUP[c]) or {}).get("tested"), cap=P["cap"])
+                      tested=(ENG_INFO.get(GROUP[c]) or {}).get("tested"), cap=P["cap"], branches=list(P["branches"]))
     out["verdict"] = dict(word=word, side=side, fired=fired, why=why[:260], ask=ask, called_min=int(max(1, min(15, 15 - k["tl"] + 1))) if side else None,
                           branch=k.get("branch"), lean=lean)
     mine = [x for x in ENG_CALLS if x["c"] == c and x["t1"] > now - 43200]
