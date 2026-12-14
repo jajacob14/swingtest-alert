@@ -157,9 +157,9 @@ def main():
             "engine defaults, 3-7 min left": P()}
     for k, q in refs.items(): print(f"  {k:<52} {fmt(score(vec(Bn, q), dB))}", flush=True)
 
-    grid = dict(win=[(8, 14), (3, 7), (3, 10), (5, 10), (1, 7)], score_t=[0.75, 0.80, 0.85], score_w=[0.0, 0.5, 1.0],
-                cap=[0.88, 0.92, 0.95], majority=[3, 4], branches=[("TREND", "SCORER", "LAG", "RETEST", "FALLBACK"),
-                ("SCORER", "RETEST", "FALLBACK"), ("TREND", "SCORER", "FALLBACK"), ("SCORER",)])
+    grid = dict(win=[(8, 14), (3, 7), (3, 10), (5, 10), (1, 7), (1, 5)], score_t=[0.80, 0.85, 0.90], score_w=[0.0, 0.5, 1.0],
+                cap=[0.88, 0.92, 0.95], majority=[3, 5], branches=[("TREND", "SCORER", "LAG", "RETEST", "FALLBACK"),
+                ("TREND", "SCORER", "LAG", "FALLBACK"), ("TREND", "SCORER", "FALLBACK"), ("SCORER",)])
     keys = list(grid); res = []
     for vals in itertools.product(*grid.values()):
         q = P(**dict(zip(keys, vals))); sA = score(vec(A, q), dA)
@@ -179,7 +179,13 @@ def main():
     for w, vals in best.items():
         q = P(**dict(zip(keys, vals))); print(f"  {w[1]:g}-{w[0]:g} min left: {fmt(score(vec(Bn, q), dB))}", flush=True)
 
-    choice = P(**dict(zip(keys, res[0][1]))) if res else base
+    # user (2026-12-14): "it needs to be a definitive call" -> pick among settings that flipped ≤3% on the older half,
+    # the most right (then profit), so a call rarely goes bad after it is made
+    firm = sorted([r for r in res if r[2]["flip"] <= 0.03], key=lambda r: (-round(r[2]["right"], 3), -r[0]))
+    print(f"\nDefinitive-call settings (flipped ≤3% on the older half: {len(firm)}), best 5 on the NEWER half:")
+    for per, vals, sA in firm[:5]:
+        q = P(**dict(zip(keys, vals))); print(f"  {dict(zip(keys, vals))}\n     older {fmt(sA)}\n     newer {fmt(score(vec(Bn, q), dB))}", flush=True)
+    choice = P(**dict(zip(keys, (firm or res)[0][1]))) if res else base
     CB = vec(Bn, choice)
     print("\nChosen setting on the NEWER half, by branch / coin / minutes left:")
     for col in ("branch", "c"):
