@@ -60,6 +60,7 @@ F["res"] = F.up.astype(int)
 dd = sorted(F.day.unique()); cut = dd[len(dd) // 2]
 F["half"] = np.where(F.day < cut, "older", "newer")
 O, N = F[F.half == "older"], F[F.half == "newer"]
+if os.getenv("OB_REV") == "1": O, N = N, O; print("REVERSED: fit on the NEWER half, judged on the OLDER half", flush=True)
 print(f"joined: {len(F):,} minutes · {F.ticker.nunique():,} windows · {len(dd)} days (older {sum(F.half == 'older'):,} / newer {sum(F.half == 'newer'):,})", flush=True)
 
 lg = lambda p: np.log(np.clip(p, .02, .98) / (1 - np.clip(p, .02, .98)))
@@ -125,6 +126,14 @@ for kind, e, lab, tlr, r in rows:
     alt = [x[4] for x in rows if x[0] != "book" and x[1:4] == (e, lab, tlr)]
     if r["per"] > 0 and all(r["per"] > a["per"] for a in alt) and (best is None or r["per"] * math.sqrt(r["n"]) > best[4]["per"] * math.sqrt(best[4]["n"])):
         best = (kind, e, lab, tlr, r)
+r = trade(N, P["book"], 0.03, 0.80, 0.96, (4, 8)); rs = trade(N, P["spot"], 0.03, 0.80, 0.96, (4, 8))
+print(f"\nRULE book ≥3¢ · ≥80¢ · 4-8 min: {r}\n     spot-only same rule: {rs}")
+d = N.assign(pu=P["book"]); d = d[(d.tl >= 4) & (d.tl <= 8)]
+eu, ed = d.pu - d.ask, (1 - d.pu) - (1 - d.bid); d = d.assign(side=np.where(eu >= ed, 1, 0), edge=np.maximum(eu, ed))
+d = d.assign(pask=np.where(d.side == 1, d.ask, 1 - d.bid)); d = d[(d.edge >= .03) & (d.pask >= .8) & (d.pask <= .96)].sort_values("ts").groupby("ticker").head(1)
+for c_, x in d.groupby("c"):
+    w = (x.side == x.res); pnl = np.where(w, 1 - x.pask, -x.pask) - K.feev(x.pask)
+    print(f"   {c_:<5} n {len(x):4} · right {w.mean():.1%} · {pnl.sum() / (x.pask + K.feev(x.pask)).sum():+.1%}/$ · UP calls {int(x.side.sum())} / DOWN {int((1 - x.side).sum())}")
 print("\nBEST " + (f"edge ≥{best[1] * 100:.0f}¢ · {best[2]} · {best[3][0]}-{best[3][1]} min: {best[4]}" if best else "none: no book rule beat the price-only models with ≥8 calls/day"))
 print("OBOOKJSON " + json.dumps(dict(names=NAMES, coef=[round(float(w), 5) for w in M["book"].coef_[0]], icept=round(float(M["book"].intercept_[0]), 5),
                                        best=dict(edge=best[1], band=best[2], tl=best[3], **{k: (round(v, 4) if isinstance(v, float) else v) for k, v in best[4].items()}) if best else None,
