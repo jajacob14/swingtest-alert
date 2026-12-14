@@ -534,8 +534,15 @@ def terminal(c, out, now):
     else:
         if bc.get("kind") == "skip": why = "bot: " + bc["line"].split(" · ", 1)[-1]
         elif bc.get("kind") in ("in play", "no call"): why = "bot: no call yet · " + bc["line"].split(" · ", 1)[-1]
-        elif not BOT["topic"]: why = "bot not connected (type your ntfy topic in the BOT panel)"
+        elif not BOT["topic"]: why = "bot not connected: type your ntfy topic above to see its real calls"
         else: why = "no call from the bot this round yet"
+    # live lean from the data alone (not a bot call): price-vs-target odds, Kalshi's price and the 🎯 projection, averaged
+    ps = [x for x in ((out.get("proj") or {}).get("p_up"), out.get("p_fair"), out.get("kmid")) if x is not None]
+    lean = None
+    if ps:
+        pu = float(np.mean(ps)); agree = all((x >= 0.5) == (pu >= 0.5) for x in ps)
+        lean = dict(side="UP" if pu >= 0.5 else "DOWN", p=max(pu, 1 - pu), agree=agree, n=len(ps),
+                    strength="strong" if agree and max(pu, 1 - pu) >= 0.80 else "leaning" if agree and max(pu, 1 - pu) >= 0.60 else "toss-up")
     if lg.get("on") and "LAG" not in fired and lg["side"] == side: fired.append("LAG")
     ch = out.get("chart") or {}
     if side and (ch.get("4h") or {}).get("trend") == ("bullish" if side == "UP" else "bearish"): fired.insert(0, "TREND")
@@ -544,7 +551,7 @@ def terminal(c, out, now):
     up_side = side == "UP" if side else (out.get("kmid") or 0.5) >= 0.5
     ask = (ya if up_side else (1 - yb if yb is not None else None)) if ya is not None else None
     out["verdict"] = dict(word=word, side=side, fired=fired, why=why[:260], ask=ask, called_min=first["minute"] if first else None,
-                          branch=first["branch"] if first else None)
+                          branch=first["branch"] if first else None, lean=lean)
     # gate array
     G = []; f1 = out.get("flow1") or {}
     if f1.get("share") is not None and f1.get("n", 0) >= 5:

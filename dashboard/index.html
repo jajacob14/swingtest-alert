@@ -48,6 +48,10 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;bac
 .word{font-family:var(--big);font-size:clamp(48px,9vw,104px);line-height:.92;margin:6px 0 10px;color:#a9bdb1}
 .word.UP{color:var(--g);text-shadow:0 0 22px rgba(61,255,143,.55)}
 .word.DOWN{color:var(--p);text-shadow:0 0 22px rgba(255,46,110,.55)}
+.word.LUP{color:transparent;-webkit-text-stroke:2px var(--g);text-shadow:0 0 18px rgba(61,255,143,.25)}
+.word.LDOWN{color:transparent;-webkit-text-stroke:2px var(--p);text-shadow:0 0 18px rgba(255,46,110,.25)}
+.chip.lean{border-style:dashed;color:var(--t)}
+.vtopic{display:flex;gap:8px;flex-wrap:wrap;align-items:center;border:1px dashed var(--line2);padding:8px 10px;margin-bottom:10px;font-size:12px}
 .word.STAY{background:repeating-linear-gradient(0deg,#a9bdb1 0 3px,#6f8478 3px 5px);-webkit-background-clip:text;background-clip:text;color:transparent}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
 .chip{font-size:10px;letter-spacing:.16em;text-transform:uppercase;border:1px solid var(--line2);padding:3px 8px;color:var(--grey)}
@@ -154,6 +158,7 @@ button.link{background:none;color:var(--dim);padding:0;text-decoration:underline
         <div class="word STAY" id="word">STAY<br>OUT</div>
         <div class="chips" id="chips"></div>
         <div id="lagbox"></div>
+        <div id="vtopic"></div>
         <div class="why" id="why">—</div>
         <div class="mins" id="mins"></div>
         <div class="mlab"><span>MIN 1</span><span>🔐 LOCK WINDOW 8-12</span><span>MIN 15 · CLOSE</span></div>
@@ -347,12 +352,18 @@ function tape(s) {
 function render(s) {
   const V = s.verdict || {word: "STAY OUT", fired: []}, side = V.side;
   $("tk").textContent = s.tk || "—"; $("minute").textContent = s.minute != null ? Math.min(15, s.minute).toFixed(1) : "—";
-  const w = $("word"); w.className = "word " + (side || "STAY"); w.innerHTML = side ? side : "STAY<br>OUT";
+  const LN = V.lean, showLean = !side && LN && LN.strength !== "toss-up";
+  const w = $("word"); w.className = "word " + (side || (showLean ? "L" + LN.side : "STAY")); w.innerHTML = side ? side : showLean ? LN.side : "STAY<br>OUT";
   $("vmeta").textContent = coin + (V.called_min ? ` · called min ${V.called_min}` : "");
   const chips = [];
   (V.fired || []).forEach(f => chips.push(`<span class="chip ${f === "TREND" ? "" : "f-" + side}">${esc(f)}</span>`));
   if (V.called_min) chips.push(`<span class="chip lk">● called min ${V.called_min} · holds this round</span>`);
+  else if (!side && LN) chips.push(`<span class="chip lean">live lean ${esc(LN.side)} ${(LN.p * 100).toFixed(0)}% · ${esc(LN.strength)}${LN.agree ? "" : " · signals split"} · not a bot call</span>`);
   else if (!side) chips.push(`<span class="chip">no branch fired</span>`);
+  if (side && LN) chips.push(`<span class="chip lean">live data ${esc(LN.side)} ${(LN.p * 100).toFixed(0)}%${LN.side === side ? " · agrees" : " · DISAGREES"}</span>`);
+  if (!s.bot_on) { if (!$("topicV")) $("vtopic").innerHTML = `<div class="vtopic"><span class="dim">Show the bot's real calls: type the ntfy topic your phone subscribes to</span>
+      <input class="topic" id="topicV" placeholder="ntfy topic" autocomplete="off" style="max-width:200px"> <button onclick="saveTopic(document.getElementById('topicV').value)">CONNECT</button></div>`; }
+  else $("vtopic").innerHTML = "";
   if (V.ask != null) chips.push(`<span class="chip">ask ${c0(V.ask)}</span>`);
   $("chips").innerHTML = chips.join("");
   $("why").textContent = V.why || "—";
