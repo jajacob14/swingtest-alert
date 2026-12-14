@@ -1,0 +1,86 @@
+{
+ "crypto": {
+  "params": {
+   "win": [
+    3,
+    7
+   ],
+   "cap": 0.95,
+   "floor": 0.55,
+   "max_spread": 0.04,
+   "trend_z": 0.5,
+   "trend_k": 0.6,
+   "score_t": 0.9,
+   "score_w": 0.5,
+   "lag": 0.1,
+   "lag_sides": [
+    "DOWN"
+   ],
+   "retest_touch": 0.3,
+   "retest_z": 1.0,
+   "retest_k": 0.6,
+   "fb_tl": 5.0,
+   "fb_z": 2.0,
+   "fb_k": 0.85,
+   "flip_z": 1.5,
+   "flip_k": 0.8,
+   "regime_r60": 1.0,
+   "majority": 3,
+   "press": 0.7,
+   "max_age": 10.0,
+   "branches": [
+    "TREND",
+    "SCORER",
+    "FALLBACK"
+   ]
+  },
+  "tested": {
+   "days": 40,
+   "calls": 9466,
+   "right": 0.929,
+   "per": -0.008,
+   "flip": 0.016,
+   "perday": 236.7,
+   "ask": 0.927
+  },
+  "at": "2026-12-14",
+  "note": "research_engine.py: picked on the older 39 days for the fewest flips, shown on the newer 40 (unseen). LAG and RETEST dropped: they flipped more and lost more."
+ },
+ "commodity": {
+  "params": {
+   "win": [
+    3,
+    7
+   ],
+   "cap": 0.95,
+   "floor": 0.55,
+   "max_spread": 0.04,
+   "trend_z": 0.5,
+   "trend_k": 0.6,
+   "score_t": 0.9,
+   "score_w": 0.5,
+   "lag": 0.1,
+   "lag_sides": [
+    "DOWN"
+   ],
+   "retest_touch": 0.3,
+   "retest_z": 1.0,
+   "retest_k": 0.6,
+   "fb_tl": 5.0,
+   "fb_z": 2.0,
+   "fb_k": 0.85,
+   "flip_z": 1.5,
+   "flip_k": 0.8,
+   "regime_r60": 1.0,
+   "majority": 3,
+   "press": 0.7,
+   "max_age": 10.0,
+   "branches": [
+    "TREND",
+    "SCORER",
+    "FALLBACK"
+   ]
+  },
+  "note": "crypto settings; not backtested on commodities (no Pyth history)"
+ }
+}

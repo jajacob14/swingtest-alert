@@ -17,17 +17,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 DEFAULT = dict(
     win=(3.0, 7.0),          # call window in minutes LEFT (user: calls a few minutes later, not flips at the 10-7 mark)
-    cap=0.92,                # never buy a side above this
+    cap=0.95,                # never buy a side above this
     floor=0.55,              # ... or below this (a coin flip isn't a call)
     max_spread=0.04,
     trend_z=0.5, trend_k=0.60,
-    score_t=0.80, score_w=0.5,          # SCORER: w·fair(z) + (1−w)·Kalshi ≥ score_t
+    score_t=0.90, score_w=0.5,          # SCORER: w·fair(z) + (1−w)·Kalshi ≥ score_t
     lag=0.10, lag_sides=("DOWN",),      # LAG: fair − ask ≥ lag (research_lag: only DOWN paid in both halves)
     retest_touch=0.30, retest_z=1.0, retest_k=0.60,
     fb_tl=5.0, fb_z=2.0, fb_k=0.85,     # FALLBACK late in the window
     flip_z=1.5, flip_k=0.80,
     regime_r60=1.0, majority=4, press=0.70, max_age=10.0,
-    branches=("TREND", "SCORER", "LAG", "RETEST", "FALLBACK"),
+    branches=("TREND", "SCORER", "FALLBACK"),    # backtest: LAG and RETEST flipped more and lost more (engine.json)
 )
 
 
