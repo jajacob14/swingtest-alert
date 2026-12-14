@@ -91,6 +91,7 @@ for nm, ok in (("top-of-book size  (imb > .55 / < .45)", (G.f_imb > .55, G.f_imb
         a, x = G[ok[0] & (G.half == h)], G[ok[1] & (G.half == h)]
         print(f"  {nm:<42} {h}:  A {row(a)}  |  X {row(x)}")
 
+ONLY_D = os.getenv("BOOK_ONLY_D") == "1"
 print("\nB. logistic P(UP) from Kalshi mid + book (fit older half, test newer half)")
 lg = lambda p: np.log(np.clip(p, .02, .98) / (1 - np.clip(p, .02, .98)))
 def feats(d):
@@ -139,18 +140,21 @@ for e in (0.03, 0.05, 0.08):
 print("\nD. tested LAG calls (bot model DOWN ≥10¢ over ask, 4-8 min, 40-70¢) split by the book at that moment")
 L = q.dropna(subset=["p", "px", "up", "won", "tl"]).copy()
 L = L[(L.up == 0) & (L.tl >= 4) & (L.tl <= 8) & (L.px >= .40) & (L.px <= .70) & ((1 - L.p) - L.px >= K.LAG_MIN)]
-L = L.sort_values("t").groupby("tk").head(1)
+L = L.sort_values("t").groupby("tk").head(1).astype({"t": float})
 if len(L):
-    m = pd.merge_asof(L.sort_values("t").rename(columns={"t": "ts"}), T[["tk", "ts", "imb", "imb60", "mid"]].sort_values("ts"),
+    m = pd.merge_asof(L.sort_values("t").rename(columns={"t": "ts"}), T[["tk", "ts", "imb", "imb60", "mid", "spot"]].sort_values("ts"),
                       on="ts", by="tk", tolerance=12, direction="backward")
-    mm = pd.merge_asof(m.assign(ts=m.ts - 60).sort_values("ts"), T[["tk", "ts", "mid"]].rename(columns={"mid": "m60"}).sort_values("ts"),
+    m = m.sort_values("ts").reset_index(drop=True)
+    mm = pd.merge_asof(m.assign(ts=m.ts - 60), T[["tk", "ts", "mid", "spot"]].rename(columns={"mid": "m60", "spot": "s60"}).sort_values("ts"),
                        on="ts", by="tk", tolerance=12, direction="backward")
-    m["dm60"] = m.mid.values - mm.m60.values
+    m["dm60"] = m.mid.values - mm.m60.values; m["ds60"] = (m.spot.values / mm.s60.values - 1) * 1e4
     m["pnl"] = np.where(m.won == 1, 1 - m.px, -m.px) - K.feev(m.px); m["cost"] = m.px + K.feev(m.px)
     f = lambda d: f"n {len(d):3} · right {d.won.mean():5.1%} · ask {d.px.mean() * 100:3.0f}¢ · {d.pnl.sum() / max(d.cost.sum(), 1e-9):+6.1%}/$" if len(d) else "n   0"
     print(f"  all LAG calls with book data: {f(m.dropna(subset=['imb']))}")
     print(f"  book backs DOWN (imb < .45):  {f(m[m.imb < .45])}   |  book backs UP (imb > .55): {f(m[m.imb > .55])}")
     print(f"  Kalshi mid falling 60 s:      {f(m[m.dm60 < -0.005])}   |  rising: {f(m[m.dm60 > 0.005])}")
+    print(f"  Coinbase falling 60 s:        {f(m[m.ds60 < -1])}   |  rising: {f(m[m.ds60 > 1])}")
+    print(f"  60 s size average backs DOWN: {f(m[m.imb60 < .45])}   |  backs UP: {f(m[m.imb60 > .55])}")
 print("\nBOOKJSON " + json.dumps(dict(names=NAMES, coef=[round(float(w), 5) for w in lr.coef_[0]], icept=round(float(lr.intercept_[0]), 5),
                                       coef8=[round(float(w), 5) for w in lr8.coef_[0]], icept8=round(float(lr8.intercept_[0]), 5),
                                       days=len(days), profile=K.PROFILE)))
