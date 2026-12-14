@@ -1204,6 +1204,7 @@ def guard_block(px, tl, c=None, up=None):
 
 
 def call_guard(now):
+    if CALL_MODE == "lag": _GUARD.update(blocked={}, txt="", t=now); return    # ⏱ lag calls: the guard was built for the 90%-bar calls
     old = dict(_GUARD["blocked"]); since = now - G_DAYS * 86400; src = {}
     lv = pd.concat([read_gz(f"{DATA}/{fn}", list(CALL2_COLS)) for fn in ("calls2_log.csv.gz", "guard_log.csv.gz")], ignore_index=True)
     if len(lv):
@@ -1767,6 +1768,10 @@ LAG_SIDES = E("KW_LAG_SIDES", "DOWN")
 LAG_WIN = (E("KW_LAG_TL_LO", 4.0), E("KW_LAG_TL_HI", 8.0))           # 2026-12-14 re-test: DOWN · 4-8 min left · paid 40-70¢
 LAG_PX = (E("KW_LAG_PX_LO", 0.40), E("KW_LAG_PX_HI", 0.70))            # 68% right at 53¢, +25%/$ (9-coin, n 145; older +16% / newer +46%)
 LAG_REC = " · tested 6 days: 68% right at ~53¢, +25%/$"
+# 2026-12-14 (user: "go with the lag calls ... once a call is made it does not flip or switch off"): on crypto the ⭐ call
+# IS the ⏱ lag rule above. The 90%-bar model call was ~93% right but lost ~1%/$ after fees, so it no longer calls (its
+# leans still show as 👀/🙈). A lag call is final: no 🚨/⚠️ trouble pushes, it stays on every sheet as 🔒 to the close.
+CALL_MODE = os.getenv("KW_CALL_MODE", "lag" if CRYPTO else "model")
 
 
 def lag_tag(p, up, px, tl):
@@ -2559,6 +2564,7 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
     ln = sh.setdefault("lns", [])                     # every lean shown this window (board + check-ins): a flip grades the lean as a loss
     if not ln or ln[-1] != int(up): ln.append(int(up))
     if f:
+        if f.get("lag"): return "locked"   # a ⏱ lag call is final: never flagged, never switched
         m = p if mid is None else mid
         rev = bool(up) != f["up"] and max(p, 1 - p) >= REV_T and max(m, 1 - m) >= REV_T and (m >= 0.5) == bool(up)
         if rev:            # a real reversal: the OTHER side is now ≥80% on the model AND Kalshi's price
@@ -2568,6 +2574,15 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
         return "locked"    # ordinary swings (even past 50/50) are not announced as trouble
     m = p if mid is None else mid; pm = m - (dm1 or 0.0)
     if holiday_now(): return None                                          # 🎄 no new calls in holiday hours (existing calls still tracked)
+    if CALL_MODE == "lag":                                                 # ⏱ the tested lag rule is the whole call rule
+        if px is None: return None
+        ps = p if up else 1 - p
+        if (("UP" if up else "DOWN") in LAG_SIDES and ps - px >= LAG_MIN and LAG_PX[0] <= px <= LAG_PX[1]
+                and LAG_WIN[0] <= tl <= LAG_WIN[1]):
+            sh["first"] = dict(up=bool(up), ps=round(ps, 3), tl=round(tl), setup=None, t=time.time(), bar=LAG_MIN, ms=round(max(m, 1 - m), 3),
+                               px=round(px, 3), best=round(px, 3), lag=True)
+            sh.pop("gated", None); sh.pop("gated_why", None); return "new"
+        return None
     if px is not None and px > CALL_MAXP: return None
     if sh.get("gated") == "guard": sh.pop("gated", None); sh.pop("gated_why", None)
     if SELECT and tl < CALL_MINLEFT: return None                           # too late to buy and take profit
@@ -3023,6 +3038,7 @@ def call_watch(L_, now):
     for tk, sh in list(L_.shown.items()):
         f = sh.get("first"); bk = live_book(tk); c = sh.get("c", "?")
         if not f or not bk or now >= sh.get("t1", 0) - 30: continue
+        if f.get("lag"): continue                          # ⏱ lag calls are final: no ⚠️/🚨/✅ follow-ups, the result comes at the close
         up = f["up"]; d = "UP" if up else "DOWN"; sm = (bk[0] + bk[1]) / 2; sm = sm if up else 1 - sm
         sb = bk[0] if up else 1 - bk[1]; tl = (sh["t1"] - now) / 60; cw = sh.setdefault("cw", [])
         q = dict(_LQ.get(c) or {}); q = q if q.get("tk") == tk else dict(t1=sh["t1"], tl=tl)
@@ -3821,7 +3837,7 @@ def live():
                                    txt + f"\n   ↳ 💵 ≤{cents(bp)}" + sell_plan(bp, tl, q["t1"]) + spread_note(q) + "\n\n" + LEGEND,
                                    5, f"{WEB}/{K15[c].lower()}")
                         save_json(f"{DATA}/state.json", {**L_.state(), "started": True, "digest_t": digest_t, "is_open": is_open})
-                if OIL and SELECT and sh_ and not sh_.get("first") and on("board_update", c):
+                if OIL and SELECT and CALL_MODE != "lag" and sh_ and not sh_.get("first") and on("board_update", c):
                     try: heads_up(L_, R, c, tk, q, p, live_mid(tk, mid), sh_)
                     except Exception as e: print("heads_up:", e, flush=True)
                 kk = L_.T.get(tk)
