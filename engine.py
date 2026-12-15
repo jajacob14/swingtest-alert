@@ -109,6 +109,11 @@ def lag_gates(x, side, p, G):
             + (f" · spread {(ya - yb) * 100:.0f}¢" if ya is not None and yb is not None else ""))]
     out += [(n, "bad" if n == "DATA FRESHNESS" and st_ == "bad" else ("warn" if st_ == "bad" else st_), t + (" · info only for LAG" if st_ == "bad" and n != "DATA FRESHNESS" else ""))
             for n, st_, t in G if n != "EXECUTION"]
+    if p.get("gap_gate") and side == "DOWN" and "LAG" in p["branches"]:     # backtested: LAG DOWN inside a 5-min bearish gap lost
+        g5 = x.get("infvg5")
+        out.append(("5M BEAR GAP", "idle" if g5 is None else "bad" if g5 == -1 else "ok",
+                    "no 5-min candles yet" if g5 is None else "price is inside an unfilled 5-min bearish gap: LAG DOWN calls here won 43% (30) / 33% (15) in testing, so no call"
+                    if g5 == -1 else "not inside a 5-min bearish gap"))
     d = model_lag(x, side, p)
     if d is not None: out.insert(0, ("LAG", "ok" if d >= p["lag"] - 1e-9 else "idle", f"{side} {d * 100:+.0f}¢ vs the bot's model {x['model']['p'] * 100:.0f}% (needs {p['lag'] * 100:.0f}¢)"))
     return out

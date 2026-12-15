@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-15.1 · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-15.2 · 5-min bearish gap gate · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
@@ -191,9 +191,32 @@ def live_read(c):
         closed = a[-4:-1]
         run = 1 if closed and all(x["close"] > x["open"] for x in closed) and len(closed) == 3 else -1 if len(closed) == 3 and all(x["close"] < x["open"] for x in closed) else 0
         left = (f["time"] + m * 60 - time.time())
-        res[f"{m}m"] = dict(dir=1 if f["close"] > f["open"] else -1 if f["close"] < f["open"] else 0, body=(f["close"] / f["open"] - 1) * 100,
+        res[f"{m}m"] = dict(infvg=infvg(cs, m) if m > 1 else 0, dir=1 if f["close"] > f["open"] else -1 if f["close"] < f["open"] else 0, body=(f["close"] / f["open"] - 1) * 100,
                             uw=uw, lw=lw, wick=-1 if uw >= .55 and pos <= .5 else 1 if lw >= .55 and pos >= .5 else 0, left=max(0, left), gap=gap, run=run)
     return res
+
+
+def infvg(cs, mins=5):
+    """research_fvg's 'price inside an unfilled gap' on the last CLOSED `mins`-min candle: -1 bearish, +1 bullish, 0 none.
+    Gaps formed in the last 12 candles; a bearish gap is filled once a high reaches its top (mirror for bullish)."""
+    now = time.time(); b = {}
+    for k in cs:
+        t = k["time"] // (mins * 60) * (mins * 60)
+        if t + mins * 60 > now: continue                                # skip the forming candle
+        x = b.get(t)
+        if x is None: b[t] = dict(o=k["open"], h=k["high"], l=k["low"], c=k["close"], n=1)
+        else: x["h"] = max(x["h"], k["high"]); x["l"] = min(x["l"], k["low"]); x["c"] = k["close"]; x["n"] += 1
+    a = [b[t] for t in sorted(b) if b[t]["n"] >= mins - 1]
+    if len(a) < 3: return 0
+    gaps = []; v = 0
+    for i in range(len(a)):
+        h, l, c = a[i]["h"], a[i]["l"], a[i]["c"]
+        if i >= 2 and h < a[i - 2]["l"]: gaps.append([i, h, a[i - 2]["l"], -1])
+        if i >= 2 and l > a[i - 2]["h"]: gaps.append([i, a[i - 2]["h"], l, 1])
+        gaps = [g for g in gaps if i - g[0] <= 12 and not ((g[3] < 0 and h >= g[2]) or (g[3] > 0 and l <= g[1]))]
+        ins = [g[3] for g in gaps if g[1] <= c <= g[2] or (g[3] < 0 and g[1] * 0.999 < c < g[1]) or (g[3] > 0 and g[2] < c < g[2] * 1.001)]
+        v = ins[-1] if ins else 0
+    return v
 
 
 def cb_ticker(c):                                    # backup if the price stream drops
@@ -853,7 +876,8 @@ def run_engine(c, out, now, comm, age):
         f1 = out.get("flow1") or {}
         if f1.get("share") is not None and f1.get("n", 0) >= 5: flow = f1["share"]
     x = dict(tl=out.get("tl") or 0, z=out.get("z_fut") if comm else out.get("z"), kmid=out.get("kmid"), yb=kb.get("yb"), ya=kb.get("ya"),
-             r1=r.get("r1"), r5=r.get("r5"), r15=r.get("r15"), r60=r.get("r60"), tr1=trn("1h"), tr4=trn("4h"), flow=flow, age=age)
+             r1=r.get("r1"), r5=r.get("r5"), r15=r.get("r15"), r60=r.get("r60"), tr1=trn("1h"), tr4=trn("4h"), flow=flow, age=age,
+             infvg5=((out.get("live") or {}).get("5m") or {}).get("infvg") if not comm else None)
     bm = BOT["model"].get(c)                                     # the bot's model % (from its pushes) for the tested ⏱ LAG
     if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE: x["model"] = dict(side=bm["side"], p=bm["p"])
     if not comm and "BOOK" in EP[GROUP[c]]["branches"]:
