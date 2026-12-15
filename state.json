@@ -36,87 +36,7 @@
   "PALLADIUM": "KXPALLADIUM15M-26DEC151515-15"
  },
  "skipslot": "2026-12-15 15:07",
- "lpos": {
-  "GOLD": {
-   "side": 1,
-   "entry": 3721.0899999999997,
-   "stop": 0,
-   "tgt": 0,
-   "best": 3721.0899999999997,
-   "n": 0,
-   "t0": 1797365160.8507967,
-   "kind": "fav15",
-   "k": {
-    "ticker": "KXGOLD15M-26DEC151515-15",
-    "side": "YES",
-    "cost": 0.946,
-    "k": 3715.21,
-    "close": "2026-12-15 20:15:00+00:00"
-   },
-   "tp": 0.995,
-   "bail": 0.6,
-   "parent": null,
-   "prob": 0.9105366881418364,
-   "id": 4381,
-   "at": "3:06 PM",
-   "at_px": "$3,721.09",
-   "early": false,
-   "held": true
-  },
-  "PALLADIUM": {
-   "side": 1,
-   "entry": 904.865,
-   "stop": 0,
-   "tgt": 0,
-   "best": 904.865,
-   "n": 0,
-   "t0": 1797365161.3536732,
-   "kind": "fav15",
-   "k": {
-    "ticker": "KXPALLADIUM15M-26DEC151515-15",
-    "side": "YES",
-    "cost": 0.83,
-    "k": 903.665,
-    "close": "2026-12-15 20:15:00+00:00"
-   },
-   "tp": 0.995,
-   "bail": 0.6,
-   "parent": null,
-   "prob": 0.9009799924237823,
-   "id": 4383,
-   "at": "3:06 PM",
-   "at_px": "$904.87",
-   "early": false,
-   "held": true
-  },
-  "PLATINUM": {
-   "side": 1,
-   "entry": 1317.24,
-   "stop": 0,
-   "tgt": 0,
-   "best": 1317.24,
-   "n": 0,
-   "t0": 1797365350.9112887,
-   "kind": "fav15",
-   "k": {
-    "ticker": "KXPLATINUM15M-26DEC151515-15",
-    "side": "YES",
-    "cost": 0.83,
-    "k": 1316.546,
-    "close": "2026-12-15 20:15:00+00:00"
-   },
-   "tp": 0.995,
-   "bail": 0.6,
-   "parent": null,
-   "prob": 0.891458837849146,
-   "id": 4384,
-   "at": "3:09 PM",
-   "at_px": "$1,317.24",
-   "early": false,
-   "behind": true,
-   "held": true
-  }
- },
+ "lpos": {},
  "skipped": {
   "12:00\u201312:15": [
    "BRENT",
@@ -8780,11 +8700,11 @@
    "raw": "2-2"
   },
   "GOLD|fav15": {
-   "n": 546.0,
-   "w": 481.0,
+   "n": 547.0,
+   "w": 482.0,
    "rate": 0.881,
    "expected": 0.916,
-   "raw": "481-65"
+   "raw": "482-65"
   },
   "GOLD|kreal": {
    "n": 2.0,
@@ -8843,11 +8763,11 @@
    "raw": "3-2"
   },
   "PALLADIUM|fav15": {
-   "n": 421.0,
+   "n": 422.0,
    "w": 379.0,
-   "rate": 0.9,
+   "rate": 0.898,
    "expected": 0.906,
-   "raw": "379-42"
+   "raw": "379-43"
   },
   "PALLADIUM|kreal": {
    "n": 4.0,
@@ -8871,11 +8791,11 @@
    "raw": "1-1"
   },
   "PLATINUM|fav15": {
-   "n": 624.0,
+   "n": 625.0,
    "w": 566.0,
-   "rate": 0.907,
+   "rate": 0.906,
    "expected": 0.903,
-   "raw": "566-58"
+   "raw": "566-59"
   },
   "PLATINUM|lock": {
    "n": 1.0,
@@ -10493,9 +10413,9 @@
   "WTI|fresh"
  ],
  "platt": {
-  "a": -0.1134,
-  "b": 0.9789,
-  "n": 4287
+  "a": -0.1148,
+  "b": 0.9778,
+  "n": 4290
  },
  "favwhy": {
   "BRENT": "waits for the 9/6-min checks",
