@@ -1127,7 +1127,10 @@ def terminal(c, out, now):
     if comm:
         if out.get("p_fair") is not None:
             fs = "UP" if out["p_fair"] >= 0.5 else "DOWN"; agree = not side or fs == side
-            G.append(dict(name="FUTURES CHECK", st="ok" if agree else "warn", txt=f"futures ≈ {out['px_est']:.5g} (Pyth level, basis {out['basis']:+.3g}) → UP {out['p_fair'] * 100:.0f}%" + ("" if agree else f" · against {side}")))
+            bs = f"basis {out['basis']:+.3g}" if out.get("basis") is not None else "basis still measuring"
+            nm = "PERP LIVE" if out.get("est_src") == "hyperliquid" else "FUTURES CHECK"
+            src = "Hyperliquid perp" if out.get("est_src") == "hyperliquid" else "futures"
+            G.append(dict(name=nm, st="ok" if agree else "warn", txt=f"{src} ≈ {out['px_est']:.5g} (Pyth level, {bs}) → UP {out['p_fair'] * 100:.0f}%" + ("" if agree else f" · against {side}")))
         pg = out.get("paxg")
         if pg: G.append(dict(name="PAXG LIVE", st="ok", txt=f"PAXG {pg['px']:,.2f} · {pg['since_open']:+.3f}% this window (24/7 gold token)"))
         fa = out.get("est_age")
@@ -1196,7 +1199,12 @@ def story(c, out, now):
                       + (f"strike {fnum(K)}" if comm else f"{end} target {fnum(K)}") + (f" · {out['z']:+.2f}σ" if out.get("z") is not None else "")
                       + f" · {max(tl, 0):.1f} min left", tone="up" if d >= 0 else "dn",
                       s=f"{'▲' if d >= 0 else '▼'} {fnum(abs(d), px)} ({abs(out.get('dist_pct', 0)):.2f}%)" + (f" · {out['z']:+.1f}σ" if out.get("z") is not None else "")))
-    if comm and out.get("px_est") is not None:
+    if comm and out.get("est_src") == "hyperliquid":
+        pk = out.get("px_k")
+        L.append(dict(k="🛢" if c in ("WTI", "BRENT", "NATGAS") else "🪙", t=f"live price from the Hyperliquid perp at Pyth level ({'basis ' + format(out['basis'], '+.3g') if out.get('basis') is not None else 'basis still measuring'})"
+                      + (f" · Kalshi's price implies {fnum(pk, px)} ({pk - px:+.4g})" if pk else ""), tone="",
+                      s=(f"Kalshi implies {fnum(pk, px)}" if pk else "perp live")))
+    elif comm and out.get("px_est") is not None and out.get("basis") is not None:
         L.append(dict(k="🛢" if c in ("WTI", "BRENT", "NATGAS") else "🪙", t=f"futures check: {fnum(out['px_est'])} at Pyth level ({out['est_age'] / 60:.0f} min old, basis {out['basis']:+.3g})"
                       f" → UP {out['p_fair'] * 100:.0f}% allowing for the delay", tone="up" if out["p_fair"] >= .5 else "dn",
                       s=f"{fnum(out['px_est'])} → UP {out['p_fair'] * 100:.0f}%"))
