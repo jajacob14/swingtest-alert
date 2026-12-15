@@ -249,6 +249,14 @@ def hl_candles(c):
         if b: s["hb"] = float(np.median(b))
 
 
+HLW = {"t": 0.0}                                                        # last message of any kind from Hyperliquid (incl. pong)
+
+
+def hl_ok(s, now):
+    """A quiet book (gold at night, platinum) sends no update for a while: its last mid stays valid while the feed is connected."""
+    return bool(s["hl_px"]) and now - s["hl_t"] < 300 and now - HLW["t"] < 30
+
+
 def hl_stream():
     """Hyperliquid websocket: every commodity perp trade (taker side) + its order book (mid price, depth) as it changes."""
     import websocket
@@ -262,7 +270,7 @@ def hl_stream():
             last = time.time()
             while True:
                 if time.time() - last > 20: ws.send(json.dumps({"method": "ping"})); last = time.time()
-                try: m = json.loads(ws.recv())
+                try: m = json.loads(ws.recv()); HLW["t"] = time.time()
                 except websocket.WebSocketTimeoutException: continue
                 ch = m.get("channel"); d = m.get("data")
                 if ch == "trades":
@@ -393,7 +401,8 @@ def cb_trades(c):
     s = S[c]
     if not s.get("bf") and time.time() - s.get("bf_t", 0) < 60: return
     lo = s.get("gap_lo"); url = f"{CB}/products/{COINS[c]['cb']}/trades"; j = get(url, limit=1000); pages = 1
-    while lo and j and min(x["trade_id"] for x in j) > lo + 1 and pages < 10:     # page back until the missed trades are covered
+    first = not s.get("filled"); s["filled"] = True
+    while j and pages < 12 and ((lo and min(x["trade_id"] for x in j) > lo + 1) or (first and min(ts_of(x["time"]) for x in j) > time.time() - 900)):     # page back until the missed trades are covered
         for x in reversed(j): add_trade(c, ts_of(x["time"]), float(x["price"]), float(x["size"]), 1 if x["side"] == "sell" else -1, x.get("trade_id"))
         j = get(url, limit=1000, after=min(x["trade_id"] for x in j)); pages += 1
     for x in reversed(j or []):                                            # side = maker's: maker sell = taker BUY
@@ -704,7 +713,7 @@ def summary_comm(c, now):
     """Commodity tab: live price = Kalshi-implied (strike + Kalshi's UP price + volatility); 'futures check' = Yahoo futures
     shifted to Pyth's level, ≈10 min old, turned into a chance of UP that allows for the delay."""
     s = S[c]; m = s["mk"]; out = dict(coin=c, group="commodity", closed=s["closed"] and not m, unit=UNIT[c])
-    if s["hl_px"] and now - s["hl_t"] < 20:                               # the perp trades 24/7: show it even with no Kalshi window
+    if hl_ok(s, now):                               # the perp trades 24/7: show it even with no Kalshi window
         hp = s["hl_px"] + (s["hb"] or 0.0); out.update(px=hp, live=True, px_src="hyperliquid")
         if not m:
             s["px"], s["px_t"] = hp, s["hl_t"]
@@ -718,10 +727,10 @@ def summary_comm(c, now):
     if "kmid" in out and sv:
         zi = iPhi(min(max(out["kmid"], 0.02), 0.98)); px = K * math.exp(zi * sv * h)
         out.update(px=px, live=True, z=zi, dist=px - K, dist_pct=(px / K - 1) * 100, sigma_usd=px * sv * h, px_src="kalshi", px_k=px)
-        if not (s["hl_px"] and now - s["hl_t"] < 20):
+        if not (hl_ok(s, now)):
             if not s["ticks"] or now - s["ticks"][-1][0] >= 1: s["ticks"].append((now, px))
             s["px"], s["px_t"] = px, kb["t"]
-    if s["hl_px"] and now - s["hl_t"] < 20 and sv:                       # live perp price at Pyth's level (preferred)
+    if hl_ok(s, now) and sv:                       # live perp price at Pyth's level (preferred)
         hp = s["hl_px"] + (s["hb"] or 0.0); zh = math.log(hp / K) / (sv * h)
         out.update(px=hp, live=True, z=zh, dist=hp - K, dist_pct=(hp / K - 1) * 100, sigma_usd=hp * sv * h, px_src="hyperliquid",
                    px_est=hp, est_age=now - s["hl_t"], z_fut=zh, p_fair=Phi(zh), basis=s["hb"], fut_px=s["hl_px"], est_src="hyperliquid")
@@ -872,8 +881,8 @@ def state_comm(c, s, out, now, m):
     if m: out["flow_win"] = flow([t for t in tr if t[0] >= m["t0"]], now, 900)
     out["bars"] = vbars(c, now); big = HL_BIG[c]; out["big_min"] = big
     out["big"] = [dict(t=t, px=p, q=q, usd=p * q, side="BUY" if sd > 0 else "SELL") for t, p, q, sd in tr[-4000:] if p * q >= big and now - t < 900][-12:][::-1]
-    if s["book"] and now - s["book"]["t"] < 15: out["book"] = s["book"]
-    out["hl_live"] = bool(s["hl_px"] and now - s["hl_t"] < 20); out["src"] = "hyperliquid" if out["hl_live"] else "kalshi"
+    if s["book"] and hl_ok(s, now): out["book"] = s["book"]
+    out["hl_live"] = bool(hl_ok(s, now)); out["src"] = "hyperliquid" if out["hl_live"] else "kalshi"
     try: out["live"] = live_read(c) if (s["hlc"] or s["lc"]) else None
     except Exception: out["live"] = None
     d = s["candles"]; b = s["basis"] or 0.0

@@ -20,7 +20,7 @@ def focus():
         time.sleep(3)
 threading.Thread(target=focus, daemon=True).start()
 srv = ThreadingHTTPServer(("127.0.0.1", 8090), live.Handler); threading.Thread(target=srv.serve_forever, daemon=True).start()
-time.sleep(int(os.getenv("CHECK_SECS", 75)))
+time.sleep(int(os.getenv("CHECK_SECS", 200)))
 page = urllib.request.urlopen("http://127.0.0.1:8090/").read()
 print("page bytes", len(page), "| topics set:", sorted(live.BOT["topics"]), "| ntfy ok", live.BOT["ok"], live.BOT["err"])
 for c in live.MARKETS:
@@ -68,7 +68,7 @@ for c in live.MARKETS:
 # stream completeness: base volume of the last 2 closed minutes, our tape vs Coinbase's own candle
 for c in ("BTC", "ETH", "SOL", "DOGE", "HYPE"):
     try:
-        m = int(now // 60 * 60) - 180
+        m = int(now // 60 * 60) - 120
         ours = [sum(q for t, p, q, sd in list(live.S[c]["trades"]) if mm <= t < mm + 60) for mm in (m, m + 60)]
         j = live.get(f"{live.CB}/products/{c}-USD/candles", granularity=60, start=m, end=m + 120)
         cbv = {int(x[0]): x[5] for x in j}
