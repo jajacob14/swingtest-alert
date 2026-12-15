@@ -165,7 +165,10 @@ def cb_stream():
             while True:
                 m = json.loads(ws.recv())
                 if m.get("type") in ("match", "last_match") and m.get("product_id") in rev:
-                    c = rev[m["product_id"]]; t = ts_of(m["time"]); px = float(m["price"])
+                    c = rev[m["product_id"]]; t = ts_of(m["time"]); px = float(m["price"]); tid = m.get("trade_id"); s_ = S[c]
+                    if tid and s_.get("last_tid") and tid > s_["last_tid"] + 1 and m["type"] == "match":   # Coinbase numbers trades 1, 2, 3…:
+                        s_["gap_lo"] = min(s_.get("gap_lo") or s_["last_tid"], s_["last_tid"]); s_["bf"] = True   # a jump = trades we missed
+                    if tid: s_["last_tid"] = max(s_.get("last_tid") or 0, tid)
                     add_trade(c, t, px, float(m["size"]), 1 if m["side"] == "sell" else -1, m.get("trade_id"))   # maker sell = taker BUY
                     S[c]["px"], S[c]["px_t"] = px, time.time()
                 elif m.get("type") == "ticker" and m.get("product_id") in rev:
@@ -389,10 +392,13 @@ def cb_trades(c):
     """Backfill only (the live stream carries every trade): on start/reconnect, and every so often to plug any hole."""
     s = S[c]
     if not s.get("bf") and time.time() - s.get("bf_t", 0) < 60: return
-    j = get(f"{CB}/products/{COINS[c]['cb']}/trades", limit=1000)
-    for x in reversed(j):                                                  # side = maker's: maker sell = taker BUY
+    lo = s.get("gap_lo"); url = f"{CB}/products/{COINS[c]['cb']}/trades"; j = get(url, limit=1000); pages = 1
+    while lo and j and min(x["trade_id"] for x in j) > lo + 1 and pages < 10:     # page back until the missed trades are covered
+        for x in reversed(j): add_trade(c, ts_of(x["time"]), float(x["price"]), float(x["size"]), 1 if x["side"] == "sell" else -1, x.get("trade_id"))
+        j = get(url, limit=1000, after=min(x["trade_id"] for x in j)); pages += 1
+    for x in reversed(j or []):                                            # side = maker's: maker sell = taker BUY
         add_trade(c, ts_of(x["time"]), float(x["price"]), float(x["size"]), 1 if x["side"] == "sell" else -1, x.get("trade_id"))
-    s["bf"] = False; s["bf_t"] = time.time()
+    s["bf"] = False; s["bf_t"] = time.time(); s["gap_lo"] = None
 
 
 def cb_candles(c):
@@ -698,6 +704,11 @@ def summary_comm(c, now):
     """Commodity tab: live price = Kalshi-implied (strike + Kalshi's UP price + volatility); 'futures check' = Yahoo futures
     shifted to Pyth's level, ≈10 min old, turned into a chance of UP that allows for the delay."""
     s = S[c]; m = s["mk"]; out = dict(coin=c, group="commodity", closed=s["closed"] and not m, unit=UNIT[c])
+    if s["hl_px"] and now - s["hl_t"] < 20:                               # the perp trades 24/7: show it even with no Kalshi window
+        hp = s["hl_px"] + (s["hb"] or 0.0); out.update(px=hp, live=True, px_src="hyperliquid")
+        if not m:
+            s["px"], s["px_t"] = hp, s["hl_t"]
+            if not s["ticks"] or now - s["ticks"][-1][0] >= 1: s["ticks"].append((now, hp))
     if not m: return out
     tl = (m["t1"] - now) / 60; K = m["strike"]; out.update(tk=m["tk"], strike=K, t1=m["t1"], t0=m["t0"], tl=tl)
     kb = s["kbook"]; sv = comm_sv(c); h = math.sqrt(max(tl - 0.5, 0.25))

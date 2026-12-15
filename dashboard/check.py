@@ -68,7 +68,7 @@ for c in live.MARKETS:
 # stream completeness: base volume of the last 2 closed minutes, our tape vs Coinbase's own candle
 for c in ("BTC", "ETH", "SOL", "DOGE", "HYPE"):
     try:
-        m = int(now // 60 * 60) - 120
+        m = int(now // 60 * 60) - 180
         ours = [sum(q for t, p, q, sd in list(live.S[c]["trades"]) if mm <= t < mm + 60) for mm in (m, m + 60)]
         j = live.get(f"{live.CB}/products/{c}-USD/candles", granularity=60, start=m, end=m + 120)
         cbv = {int(x[0]): x[5] for x in j}
@@ -80,6 +80,7 @@ for c, sd, p, mid in SIDECHK:
     a = agg[c]
     if sd > 0: a[0] += 1; a[1] += p >= mid
     else: a[2] += 1; a[3] += p <= mid
+print("GAPS", {c: (live.S[c].get("last_tid"), live.S[c].get("bf_t") and round(time.time() - live.S[c]["bf_t"])) for c in live.COINS})
 print("HL SIDECHECK (B trades at/above mid, A trades at/below mid):", {c: f"B {a[1]}/{a[0]} · A {a[3]}/{a[2]}" for c, a in agg.items()})
 print("\nfeed", len(s.get("feed") or []), "pushes seen; last titles:", [x["title"][:60] for x in (s.get("feed") or [])[:3]])
 print("DASHCHECK OK")
