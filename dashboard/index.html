@@ -307,8 +307,8 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
   </section>
 
   <section class="pnl">
-    <div class="ph"><b>Trend & levels</b><i>closed candles</i></div>
-    <div id="trend"></div><div id="levels" style="margin-top:8px"></div>
+    <div class="ph"><b>Trend & levels</b><i>live candles</i></div>
+    <div id="lcand"></div><div id="trend"></div><div id="levels" style="margin-top:8px"></div>
   </section>
 
   <section class="pnl">
@@ -334,7 +334,7 @@ function setGroup() {
   try { localStorage.setItem("lastIn", JSON.stringify(lastIn)); } catch (e) {}
   document.querySelectorAll("#grp button").forEach(b => b.classList.toggle("on", b.dataset.g === group));
 }
-function go(c) { coin = c; location.hash = c; S = null; setGroup(); candles(true); poll(); tabs(); window.scrollTo({top: 0, behavior: "smooth"}); }
+function go(c) { coin = c; location.hash = c; S = null; liveLast = 0; setGroup(); candles(true); poll(); tabs(); window.scrollTo({top: 0, behavior: "smooth"}); }
 document.querySelectorAll("#grp button").forEach(b => b.onclick = () => { if (b.dataset.g !== group) go(lastIn[b.dataset.g] || GROUPS[b.dataset.g][0]); });
 setGroup();
 let S = null, lastOk = 0, hist = {}, curTk = {};
@@ -380,7 +380,7 @@ async function candles(reset) {
   try {
     const d = await (await fetch(`/api/candles?coin=${coin}`)).json();
     if (reset) cs.setData([]);
-    if (d.length) { const p = dp(d[d.length - 1].close); cs.applyOptions({priceFormat: {type: "price", precision: p, minMove: 1 / 10 ** p}}); cs.setData(d); }
+    if (d.length) { const p = dp(d[d.length - 1].close); cs.applyOptions({priceFormat: {type: "price", precision: p, minMove: 1 / 10 ** p}}); cs.setData(d); liveLast = d[d.length - 1].time; }
     if (reset) ch.timeScale().scrollToRealTime();
   } catch (e) {}
 }
@@ -547,6 +547,13 @@ function render(s) {
     return `<tr><td>${esc(rd)}</td><td class="${cls(x.side)}">${x.side === "UP" ? "▲ UP" : "▼ DOWN"}</td><td>${esc(x.branch)}${x.tier ? `<div class="dim" style="font-size:10px">${x.tier === "STRONG" ? "★ STRONG" : x.tier === "CONFIDENT" ? "◆ CONFIDENT" : "STANDARD"}</div>` : ""}</td><td>${c0(x.ask)}</td><td>${x.peak != null ? (x.peak * 100).toFixed(1) + "¢" : "—"}</td><td>${x.minute}</td><td>${res}${prf}</td></tr>`;
   }).join("") || `<tr><td colspan="7" class="dim">${logSrc === "E" ? "no engine calls for " + coin + " yet: they are logged on this computer from when the dashboard is running" : s.bot_on ? "no calls in the last 12 h for " + coin : "connect the " + (group === "crypto" ? "crypto" : "commodity") + " ntfy topic (top of the page) to load the bot's calls"}</td></tr>`;
   const Tr = s.chart || {}, tw = r => !r ? "—" : `<span class="${r.trend === "bullish" ? "up" : r.trend === "bearish" ? "dn" : "dim"}">${r.trend === "bullish" ? "▲ bullish" : r.trend === "bearish" ? "▼ bearish" : "↔ mixed"}</span>`;
+  const LV = s.live || null;
+  $("lcand").innerHTML = !LV ? "" : ["1m", "5m", "15m"].map(m => { const r = LV[m]; if (!r) return "";
+    const d = r.dir > 0 ? `<span class="up">▲ ${r.body.toFixed(2)}%</span>` : r.dir < 0 ? `<span class="dn">▼ ${r.body.toFixed(2)}%</span>` : `<span class="dim">· flat</span>`;
+    const w = r.wick < 0 ? ` <span class="dn">upper-wick rejection</span>` : r.wick > 0 ? ` <span class="up">lower-wick rejection</span>` : "";
+    const g = r.gap ? ` <span class="${r.gap.dir > 0 ? "up" : "dn"}">${r.gap.dir > 0 ? "bull" : "bear"} gap ${fmt(r.gap.lo, s.px)}–${fmt(r.gap.hi, s.px)}</span>` : "";
+    const rn = r.run > 0 ? ` <span class="up">3 green</span>` : r.run < 0 ? ` <span class="dn">3 red</span>` : "";
+    return `<div class="rowkv"><span>${m} now</span><b>${d}${w}</b></div><div class="dim" style="font-size:11px">${Math.round(r.left)}s to close${g}${rn}</div>`; }).join("");
   $("trend").innerHTML = `<div class="rowkv"><span>4h</span><b>${tw(Tr["4h"])}</b></div><div class="dim" style="font-size:11px">${esc((Tr["4h"] || {}).txt || "")}</div>
     <div class="rowkv"><span>1h</span><b>${tw(Tr["1h"])}</b></div><div class="dim" style="font-size:11px">${esc((Tr["1h"] || {}).txt || "")}</div>`;
   const L = s.levels || {};
@@ -595,7 +602,18 @@ async function poll() {
   } catch (e) { console.error(e); if (Date.now() - lastOk > 5000) $("status").innerHTML = `<span class="am">can't reach the dashboard program. Is the black window still open?</span>`; }
 }
 tabs(); candles(true); poll();
-setInterval(poll, 1000); setInterval(() => candles(false), 15000); setInterval(clock, 250);
+let liveBusy = false, liveLast = 0;
+async function liveTick() {                       // forming candle straight from the price stream, ~4x a second
+  if (liveBusy || group !== "crypto" || document.hidden) return; liveBusy = true;
+  try {
+    const j = await (await fetch(`/api/live?coin=${coin}`)).json();
+    if (j.candle) {
+      if (j.prev && j.prev.time >= liveLast && j.prev.time < j.candle.time) { try { cs.update(j.prev); liveLast = j.prev.time; } catch (e) {} }
+      if (j.candle.time >= liveLast) { try { cs.update(j.candle); liveLast = j.candle.time; } catch (e) {} }
+    }
+  } catch (e) {} finally { liveBusy = false; }
+}
+setInterval(poll, 1000); setInterval(liveTick, 250); setInterval(() => candles(false), 15000); setInterval(clock, 250);
 </script>
 </body>
 </html>

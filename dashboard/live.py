@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-14.7 · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-15.1 · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
@@ -71,7 +71,7 @@ PROJ = {"kcrypto": _proj("kcrypto"), "kcrypto9": _proj("kcrypto9"), "kwhale": _p
 S = {c: dict(px=None, px_t=0, ticks=deque(maxlen=1200), book=None, walls={}, pulls=deque(maxlen=60), trades=deque(maxlen=20000), seen=set(),
              kr=deque(maxlen=3000), kr_last=None, mk=None, kbook=None, kh=deque(maxlen=600), lag0=None, ktr=deque(maxlen=600), candles=None, chart=None, boxes=None, err="",
              fut=None, fut_px=None, fut_t=0, basis=None, settled=[], bt=None, bt_t=0, paxg=deque(maxlen=2000), closed=False,
-             depth=deque(maxlen=40))
+             depth=deque(maxlen=40), lc=None, sc=deque(maxlen=300))
      for c in MARKETS}
 BOT = dict(feed=deque(maxlen=120), last={}, model={}, ok=False, err="", topics={}, gen=0, seen=set(), last_id=None)
 CALLS = {c: [] for c in MARKETS}                                          # the bot's calls (from ntfy) + results
@@ -135,10 +135,65 @@ def cb_stream():
                 m = json.loads(ws.recv())
                 if m.get("type") == "ticker" and m.get("product_id") in rev:
                     c = rev[m["product_id"]]; now = time.time(); px = float(m["price"]); s = S[c]
-                    s["px"], s["px_t"] = px, now
+                    s["px"], s["px_t"] = px, now; live_candle(s, now, px)
                     if s["ticks"] and now - s["ticks"][-1][0] < 1: s["ticks"][-1] = (s["ticks"][-1][0], px)
                     else: s["ticks"].append((now, px))
         except Exception: time.sleep(3)
+
+
+def live_candle(s, now, px):
+    """1-min candles built from every trade on the live stream: the forming candle updates on each trade, so the chart
+    is live (Coinbase's candle API only shows a minute after it closes, and the page used to reload it every 15 s)."""
+    m = int(now // 60 * 60); lc = s["lc"]
+    if lc is None or lc["time"] != m:
+        if lc is not None:
+            s["sc"].append(lc)
+        s["lc"] = dict(time=m, open=px, high=px, low=px, close=px)
+    else: lc["high"] = max(lc["high"], px); lc["low"] = min(lc["low"], px); lc["close"] = px
+
+
+def merged_candles(c, n=150):
+    """Coinbase's 1-min history + the minutes the live stream saw whole + the forming candle (as dicts)."""
+    s = S[c]; d = s["candles"]; out = {}
+    if d is not None:
+        for t, o, h, l, cl in zip(d.ts.tail(n), d.o.tail(n), d.h.tail(n), d.l.tail(n), d.c.tail(n)): out[int(t)] = dict(time=int(t), open=o, high=h, low=l, close=cl)
+    live = list(s["sc"]) + ([s["lc"]] if s["lc"] else []); last = live[-1]["time"] if live else None
+    for k in live:
+        t = k["time"]
+        if t not in out: out[t] = dict(k); continue                       # Coinbase hasn't published this minute yet: the stream's
+        o = out[t]                                                        # official minute: keep its open, extend with live trades;
+        out[t] = dict(time=t, open=o["open"], high=max(o["high"], k["high"]), low=min(o["low"], k["low"]),
+                      close=k["close"] if t == last or s.get("candles_t", 0) < t + 60 else o["close"])   # live close unless Coinbase's copy is final
+    return [out[t] for t in sorted(out)][-n:]
+
+
+def live_read(c):
+    """The forming 1/5/15-min candles right now: direction, body and wicks, plus the newest fair value gaps (info)."""
+    cs = merged_candles(c, 240)
+    if len(cs) < 20: return None
+    def agg(m):
+        out = []
+        for k in cs:
+            b = k["time"] // (m * 60) * (m * 60)
+            if out and out[-1]["time"] == b: x = out[-1]; x["high"] = max(x["high"], k["high"]); x["low"] = min(x["low"], k["low"]); x["close"] = k["close"]
+            else: out.append(dict(time=b, open=k["open"], high=k["high"], low=k["low"], close=k["close"]))
+        return out
+    res = {}
+    for m in (1, 5, 15):
+        a = agg(m)
+        for x in a: x["high"] = max(x["high"], x["open"], x["close"]); x["low"] = min(x["low"], x["open"], x["close"])
+        f = a[-1]; rng = max(f["high"] - f["low"], 1e-12)
+        uw = (f["high"] - max(f["open"], f["close"])) / rng; lw = (min(f["open"], f["close"]) - f["low"]) / rng; pos = (f["close"] - f["low"]) / rng
+        gap = None                                                         # newest gap among the closed candles (last 6)
+        for i in range(len(a) - 2, max(len(a) - 8, 1), -1):
+            if a[i]["low"] > a[i - 2]["high"]: gap = dict(dir=1, lo=a[i - 2]["high"], hi=a[i]["low"], ago=len(a) - 2 - i); break
+            if a[i]["high"] < a[i - 2]["low"]: gap = dict(dir=-1, lo=a[i]["high"], hi=a[i - 2]["low"], ago=len(a) - 2 - i); break
+        closed = a[-4:-1]
+        run = 1 if closed and all(x["close"] > x["open"] for x in closed) and len(closed) == 3 else -1 if len(closed) == 3 and all(x["close"] < x["open"] for x in closed) else 0
+        left = (f["time"] + m * 60 - time.time())
+        res[f"{m}m"] = dict(dir=1 if f["close"] > f["open"] else -1 if f["close"] < f["open"] else 0, body=(f["close"] / f["open"] - 1) * 100,
+                            uw=uw, lw=lw, wick=-1 if uw >= .55 and pos <= .5 else 1 if lw >= .55 and pos >= .5 else 0, left=max(0, left), gap=gap, run=run)
+    return res
 
 
 def cb_ticker(c):                                    # backup if the price stream drops
@@ -209,7 +264,7 @@ def cb_trades(c):
 def cb_candles(c):
     s = S[c]; now = time.time()
     d = T.coinbase_candles(COINS[c]["cb"], now - 8 * 3600, now, 60)          # same 8 h of 1-min candles the bot uses
-    if len(d): s["candles"] = d
+    if len(d): s["candles"] = d; s["candles_t"] = now
     if s["chart"] is None or now - s["chart"]["t"] > 300:                    # 📈 4h / 1h trend from closed hourlies
         h = T.coinbase_candles(COINS[c]["cb"], now - 600 * 3600, now, 3600); r = {"t": now}
         for tf, cd in (("4h", T.to_4h(h, True)), ("1h", T.to_1h(h))):
@@ -726,6 +781,8 @@ def state(c):
     kalshi_flow(s, now, m, out, 2000.0)
     if s["book"] and now - s["book"]["t"] < 10: out["book"] = s["book"]
     ch = s["chart"] or {}; out["chart"] = {k: v for k, v in ch.items() if k in ("4h", "1h")}
+    try: out["live"] = live_read(c)
+    except Exception: out["live"] = None
     bx = s["boxes"] or {}
     if bx: out["levels"] = dict(swl=bx.get("swl"), swh=bx.get("swh"), sweep=bx.get("sweep"),
                                  boxes=[dict(kind=b[0], dir=b[1], lo=b[2], hi=b[3], tf=b[4]) for b in (bx.get("boxes") or []) if px and abs((b[2] + b[3]) / 2 / px - 1) < 0.01][-10:])
@@ -946,7 +1003,7 @@ def usd_s(v): return f"${v / 1e6:.2f}M" if v >= 1e6 else f"${v / 1e3:.1f}K" if v
 
 
 BRIEF_LAB = {"🧭": "CALL", "🧪": "TESTED", "📍": "PRICE", "🛢": "FUTURES", "🪙": "FUTURES", "🟡": "PAXG", "🎯": "PROJECTED",
-             "📊": "BACKTEST", "📈": "MOVES", "📦": "LEVELS", "💸": "PRESSURE", "🕘": "LAST 10", "🤖": "OLD BOT", "⏳": "NEXT"}
+             "📊": "BACKTEST", "📈": "MOVES", "📦": "LEVELS", "💸": "PRESSURE", "🕘": "LAST 10", "🤖": "OLD BOT", "⏳": "NEXT", "🕯": "CANDLES"}
 
 
 def story(c, out, now):
@@ -1032,6 +1089,20 @@ def story(c, out, now):
         if t: L.append(dict(k="💸", t=t, tone="up" if (f1.get("share") or .5) >= .5 else "dn",
                             s=" · ".join(x for x in (f"{f1['share'] * 100:.0f}% buy" if f1.get("share") is not None else "",
                                                      f"K {kf['share_up'] * 100:.0f}% UP" if kf.get("share_up") is not None else "") if x) or t[:46]))
+    lv = out.get("live") or {}
+    if lv:                                                       # forming 1/5/15-min candles: body, wick closes, gaps, runs (info, not in the call)
+        def cd(m):
+            r = lv.get(m) or {}
+            if not r: return ""
+            w = " upper-wick rejection" if r["wick"] < 0 else " lower-wick rejection" if r["wick"] > 0 else ""
+            g = r.get("gap"); gs = f" · {'bearish' if g['dir'] < 0 else 'bullish'} gap {fnum(g['lo'], px)}–{fnum(g['hi'], px)}" if g else ""
+            rn = " · 3 green in a row" if r["run"] > 0 else " · 3 red in a row" if r["run"] < 0 else ""
+            return f"{m} {'▲' if r['dir'] > 0 else '▼' if r['dir'] < 0 else '·'} {r['body']:+.2f}%{w}{gs}{rn} ({int(r['left'])}s left)"
+        r15 = lv.get("15m") or {}
+        L.append(dict(k="🕯", t="candles forming now: " + " | ".join(x for x in (cd("1m"), cd("5m"), cd("15m")) if x),
+                      tone="up" if r15.get("dir", 0) > 0 else "dn" if r15.get("dir", 0) < 0 else "",
+                      s=" · ".join(f"{m}{'▲' if (lv.get(m) or {}).get('dir', 0) > 0 else '▼' if (lv.get(m) or {}).get('dir', 0) < 0 else '·'}"
+                                   + (" wick" if (lv.get(m) or {}).get("wick") else "") + (" gap" if (lv.get(m) or {}).get("gap") else "") for m in ("1m", "5m", "15m"))))
     st = S[c]["settled"][-10:]
     if st: L.append(dict(k="🕘", t="last windows " + "".join("▲" if r["up"] else "▼" for r in st) + f" (oldest → newest) · {sum(r['up'] for r in st)} of {len(st)} UP", tone="",
                          s="".join("▲" if r["up"] else "▼" for r in st) + f" · {sum(r['up'] for r in st)}/{len(st)} UP"))
@@ -1048,6 +1119,7 @@ def story(c, out, now):
 
 
 def candles_json(c):
+    if GROUP[c] != "commodity": return merged_candles(c)
     d = S[c]["candles"]
     if d is None: return []
     b = (S[c]["basis"] or 0.0) if GROUP[c] == "commodity" else 0.0           # commodities: futures shifted to Pyth's level
@@ -1074,6 +1146,11 @@ class Handler(BaseHTTPRequestHandler):
                           lag_min=LAG_MIN, lag_note=LAG_NOTE, version=VERSION, groups={k: dict(on=k in BOT["topics"]) for k in TOPIC_FILE})
                 return self.send(json.dumps(st, default=float))
             if u.path == "/api/candles": return self.send(json.dumps(candles_json(self.coin(q))))
+            if u.path == "/api/live":                                     # fast path for the chart: forming candle + price, ~4×/s
+                c = self.coin(q); s_ = S[c]
+                if GROUP[c] == "commodity": return self.send(json.dumps(dict(px=None)))
+                cs_ = merged_candles(c, 2)
+                return self.send(json.dumps(dict(px=s_["px"], t=s_["px_t"], candle=cs_[-1] if cs_ else None, prev=cs_[-2] if len(cs_) > 1 else None)))
             return self.send("not found", "text/plain", 404)
         except Exception as e: return self.send(json.dumps(dict(error=str(e), tb=traceback.format_exc()[-800:])), code=500)
     def do_POST(self):
