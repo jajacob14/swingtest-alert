@@ -1,6 +1,6 @@
 """CI smoke test for the live dashboard: run the collectors ~60 s against the real public feeds, then print what the page
 would show. Run by the kcrypto-research workflow (script=dashboard/check.py). Prints no topic names."""
-import json, os, sys, threading, time, urllib.request
+import json, os, sys, threading, time, urllib.request, urllib.error
 if not os.getenv("NTFY_TOPICS"): os.environ["NTFY_TOPICS"] = (os.getenv("KC_NTFY_TOPIC") or "") + "," + (os.getenv("KW_NTFY_TOPIC") or "")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import live
@@ -54,7 +54,9 @@ for c in live.MARKETS:
 print("\n==== LIVE FEED CHECK (every market) ====")
 now = time.time()
 for c in live.MARKETS:
-    S = live.S[c]; st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/state?coin={c}").read())
+    S = live.S[c]
+    try: st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/state?coin={c}").read())
+    except urllib.error.HTTPError as e: print(c, "STATE ERROR", e.read()[:1500]); continue
     cd = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/candles?coin={c}").read())
     lv = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/live?coin={c}").read())
     f1, f5 = st.get("flow1") or {}, st.get("flow5") or {}; bars = st.get("bars") or []
