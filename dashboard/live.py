@@ -12,7 +12,7 @@ Feeds: Coinbase price stream (live, all coins) · Coinbase order book + trades (
 Reads use the bot's own math: spot vs target in volatility units (σ), the 🔐 lock rule (|z| ≥ 2.5, 3-8 min left,
 80-97¢), the 🎯 close projection (trend.proj_feats + proj.json), 4h/1h trend, 📦 boxes and swing levels.
 """
-import json, math, os, re, socket, sys, threading, time, traceback
+import bisect, json, math, os, re, socket, sys, threading, time, traceback
 from collections import deque
 from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-15.2 · 5-min bearish gap gate · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-16.1 · live trade streams for every market (Coinbase all coins, Hyperliquid commodities) · per-minute buy/sell bars on the chart · 5-min bearish gap gate · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
@@ -53,6 +53,13 @@ FIVE = ("BTC", "ETH", "SOL", "XRP", "DOGE")                              # the 5
 COMMS = ("GOLD", "SILVER", "WTI", "BRENT", "COPPER", "NATGAS", "PALLADIUM", "PLATINUM")    # Kalshi's on-screen order
 UNIT = {"GOLD": "oz", "SILVER": "oz", "PLATINUM": "oz", "PALLADIUM": "oz", "WTI": "bbl", "BRENT": "bbl", "NATGAS": "MMBtu", "COPPER": "lb"}
 CWHALE, CWHALE_ALERT = 500.0, 2000.0                                     # the commodity bot's whale sizes (merged Kalshi orders)
+# Live commodity trading: Hyperliquid's trade.xyz perps (24/7, public, no key) track the same futures. Their mid sat within a few
+# cents of Kalshi's strikes in the 2026-12-15 probe (gold 3705.15 vs 3706.21, silver 42.85 vs 42.83, WTI 75.66 vs 75.68), so the
+# live price, 1-min candles, buy/sell pressure and book for commodities come from there, shifted by the basis seen at settlements.
+HL = {"GOLD": "xyz:GOLD", "SILVER": "xyz:SILVER", "WTI": "xyz:CL", "BRENT": "xyz:BRENTOIL", "COPPER": "xyz:COPPER",
+      "NATGAS": "xyz:NATGAS", "PALLADIUM": "xyz:PALLADIUM", "PLATINUM": "xyz:PLATINUM"}
+HL_BIG = {"GOLD": 20000.0, "SILVER": 20000.0, "WTI": 20000.0, "BRENT": 20000.0, "COPPER": 5000.0, "NATGAS": 10000.0, "PALLADIUM": 2000.0, "PLATINUM": 3000.0}
+HL_API = "https://api.hyperliquid.xyz/info"
 MARKETS = list(COINS) + list(COMMS)
 GROUP = {**{c: "crypto" for c in COINS}, **{c: "commodity" for c in COMMS}}
 SERIES = {c: f"KX{c}15M" for c in MARKETS}
@@ -68,10 +75,10 @@ def _proj(d):
     try: return json.load(open(os.path.join(ROOT, d, "proj.json")))
     except Exception: return {}
 PROJ = {"kcrypto": _proj("kcrypto"), "kcrypto9": _proj("kcrypto9"), "kwhale": _proj("kwhale")}
-S = {c: dict(px=None, px_t=0, ticks=deque(maxlen=1200), book=None, walls={}, pulls=deque(maxlen=60), trades=deque(maxlen=20000), seen=set(),
+S = {c: dict(px=None, px_t=0, ticks=deque(maxlen=1200), book=None, walls={}, pulls=deque(maxlen=60), trades=deque(maxlen=30000), seen={},
              kr=deque(maxlen=3000), kr_last=None, mk=None, kbook=None, kh=deque(maxlen=600), lag0=None, ktr=deque(maxlen=600), candles=None, chart=None, boxes=None, err="",
              fut=None, fut_px=None, fut_t=0, basis=None, settled=[], bt=None, bt_t=0, paxg=deque(maxlen=2000), closed=False,
-             depth=deque(maxlen=40), lc=None, sc=deque(maxlen=300))
+             depth=deque(maxlen=40), lc=None, sc=deque(maxlen=300), vol={}, lk=threading.Lock(), hl_px=None, hl_t=0, hlc=None, hlc_t=0, hb=None)
      for c in MARKETS}
 BOT = dict(feed=deque(maxlen=120), last={}, model={}, ok=False, err="", topics={}, gen=0, seen=set(), last_id=None)
 CALLS = {c: [] for c in MARKETS}                                          # the bot's calls (from ntfy) + results
@@ -124,16 +131,44 @@ def loop(fn, fast, slow, c):
 
 
 # ---------------- Coinbase ----------------
+def add_trade(c, t, p, q, sd, tid=None):
+    """One trade into the tape (deduped), the per-minute buy/sell $ and the forming 1-min candle."""
+    with S[c]["lk"]: _add_trade(c, t, p, q, sd, tid)
+
+
+def _add_trade(c, t, p, q, sd, tid):
+    s = S[c]
+    if tid is not None:
+        if tid in s["seen"]: return
+        s["seen"][tid] = 1
+        if len(s["seen"]) > 60000:
+            for k in list(s["seen"])[:30000]: del s["seen"][k]
+    tr = s["trades"]
+    if tr and t < tr[-1][0]:                                              # backfill older than the tape's end: insert in order
+        L = list(tr); bisect.insort(L, (t, p, q, sd)); tr.clear(); tr.extend(L[-tr.maxlen:])
+    else: tr.append((t, p, q, sd))
+    m = int(t // 60 * 60); v = s["vol"].setdefault(m, [0.0, 0.0]); v[0 if sd > 0 else 1] += p * q
+    if len(s["vol"]) > 700:
+        for k in sorted(s["vol"])[:200]: del s["vol"][k]
+    if GROUP[c] == "crypto" and (s["lc"] is None or m >= s["lc"]["time"]): live_candle(s, t, p)
+
+
 def cb_stream():
+    """Coinbase's public feed for all 9 coins: 'matches' = every trade (size + side) for pressure and candles, 'ticker' = price."""
     import websocket
     rev = {v["cb"]: k for k, v in COINS.items()}
     while True:
         try:
             ws = websocket.create_connection("wss://ws-feed.exchange.coinbase.com", timeout=30)
-            ws.send(json.dumps({"type": "subscribe", "product_ids": list(rev), "channels": ["ticker"]}))
+            ws.send(json.dumps({"type": "subscribe", "product_ids": list(rev), "channels": ["ticker", "matches", "heartbeat"]}))
+            for c in COINS: S[c]["bf"] = True                                  # backfill the gap since the last connection
             while True:
                 m = json.loads(ws.recv())
-                if m.get("type") == "ticker" and m.get("product_id") in rev:
+                if m.get("type") in ("match", "last_match") and m.get("product_id") in rev:
+                    c = rev[m["product_id"]]; t = ts_of(m["time"]); px = float(m["price"])
+                    add_trade(c, t, px, float(m["size"]), 1 if m["side"] == "sell" else -1, m.get("trade_id"))   # maker sell = taker BUY
+                    S[c]["px"], S[c]["px_t"] = px, time.time()
+                elif m.get("type") == "ticker" and m.get("product_id") in rev:
                     c = rev[m["product_id"]]; now = time.time(); px = float(m["price"]); s = S[c]
                     s["px"], s["px_t"] = px, now; live_candle(s, now, px)
                     if s["ticks"] and now - s["ticks"][-1][0] < 1: s["ticks"][-1] = (s["ticks"][-1][0], px)
@@ -164,12 +199,86 @@ def merged_candles(c, n=150):
         o = out[t]                                                        # official minute: keep its open, extend with live trades;
         out[t] = dict(time=t, open=o["open"], high=max(o["high"], k["high"]), low=min(o["low"], k["low"]),
                       close=k["close"] if t == last or s.get("candles_t", 0) < t + 60 else o["close"])   # live close unless Coinbase's copy is final
-    return [out[t] for t in sorted(out)][-n:]
+    res = [out[t] for t in sorted(out)][-n:]
+    for k in res:
+        k["high"] = max(k["high"], k["open"], k["close"]); k["low"] = min(k["low"], k["open"], k["close"])
+        v = s["vol"].get(k["time"])
+        k["bv"], k["sv"] = (v[0], v[1]) if v else (0.0, 0.0)
+    return res
+
+
+def hl_merged(c, n=150):
+    """Commodities: Hyperliquid 1-min history + candles built live from its mid price, shifted to Pyth's level (hb)."""
+    s = S[c]; out = {}; b = s["hb"] or 0.0
+    for k in (s["hlc"] or [])[-n:]: out[k["time"]] = dict(k)
+    live = list(s["sc"]) + ([s["lc"]] if s["lc"] else [])
+    for k in live:
+        t = k["time"]; o = out.get(t)
+        out[t] = dict(k) if o is None else dict(time=t, open=o["open"], high=max(o["high"], k["high"]), low=min(o["low"], k["low"]), close=k["close"])
+    res = [out[t] for t in sorted(out)][-n:]
+    for k in res:
+        for f in ("open", "high", "low", "close"): k[f] = k[f] + b
+        v = s["vol"].get(k["time"]); k["bv"], k["sv"] = (v[0], v[1]) if v else (0.0, 0.0)
+    return res
+
+
+def candles_of(c, n=150):
+    if GROUP[c] == "crypto": return merged_candles(c, n)
+    return hl_merged(c, n) if (S[c]["hlc"] or S[c]["lc"]) else []
+
+
+def hl_post(body):
+    r = H.post(HL_API, json=body, timeout=10); r.raise_for_status(); return r.json()
+
+
+def hl_candles(c):
+    """Hyperliquid 1-min history (8 h) + the HL → Pyth basis from recent settlements (Pyth close − HL close, same minute)."""
+    s = S[c]; now = time.time()
+    j = hl_post({"type": "candleSnapshot", "req": {"coin": HL[c], "interval": "1m", "startTime": int((now - 8 * 3600) * 1000), "endTime": int(now * 1000)}})
+    cs = [dict(time=int(x["t"] // 1000), open=float(x["o"]), high=float(x["h"]), low=float(x["l"]), close=float(x["c"])) for x in j]
+    if cs: s["hlc"] = cs; s["hlc_t"] = now
+    st = [r for r in s["settled"] if r["close"]]
+    if cs and st:
+        ts_ = [k["time"] for k in cs]; b = []
+        for r in st[-8:]:
+            i = bisect.bisect_right(ts_, int(r["t1"]) - 60) - 1             # HL's last candle at or before Pyth's settlement minute
+            if i >= 0 and int(r["t1"]) - 60 - ts_[i] <= 300: b.append(r["close"] - cs[i]["close"])
+        if b: s["hb"] = float(np.median(b))
+
+
+def hl_stream():
+    """Hyperliquid websocket: every commodity perp trade (taker side) + its order book (mid price, depth) as it changes."""
+    import websocket
+    rev = {v: k for k, v in HL.items()}
+    while True:
+        try:
+            ws = websocket.create_connection("wss://api.hyperliquid.xyz/ws", timeout=30); ws.settimeout(10)
+            for coin in HL.values():
+                ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "trades", "coin": coin}}))
+                ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "l2Book", "coin": coin}}))
+            last = time.time()
+            while True:
+                if time.time() - last > 20: ws.send(json.dumps({"method": "ping"})); last = time.time()
+                try: m = json.loads(ws.recv())
+                except websocket.WebSocketTimeoutException: continue
+                ch = m.get("channel"); d = m.get("data")
+                if ch == "trades":
+                    for x in d or []:
+                        c = rev.get(x.get("coin"))
+                        if c: add_trade(c, x["time"] / 1000, float(x["px"]), float(x["sz"]), 1 if x["side"] == "B" else -1, x.get("tid"))
+                elif ch == "l2Book" and d:
+                    c = rev.get(d.get("coin")); lv = d.get("levels") or [[], []]
+                    if not c or not lv[0] or not lv[1]: continue
+                    bids = [(float(x["px"]), float(x["sz"])) for x in lv[0]]; asks = [(float(x["px"]), float(x["sz"])) for x in lv[1]]
+                    now = time.time(); s = S[c]; mid = (bids[0][0] + asks[0][0]) / 2
+                    s["hl_px"], s["hl_t"] = mid, now; live_candle(s, now, mid)
+                    if not s["book"] or now - s["book"]["t"] >= 1: book_proc(c, bids, asks, now)
+        except Exception: time.sleep(3)
 
 
 def live_read(c):
     """The forming 1/5/15-min candles right now: direction, body and wicks, plus the newest fair value gaps (info)."""
-    cs = merged_candles(c, 240)
+    cs = candles_of(c, 240)
     if len(cs) < 20: return None
     def agg(m):
         out = []
@@ -230,8 +339,12 @@ def step_of(px):
 
 
 def cb_book(c):
-    j = get(f"{CB}/products/{COINS[c]['cb']}/book", level=2); now = time.time(); s = S[c]
-    bids = [(float(p), float(q)) for p, q, *_ in j.get("bids", [])]; asks = [(float(p), float(q)) for p, q, *_ in j.get("asks", [])]
+    j = get(f"{CB}/products/{COINS[c]['cb']}/book", level=2)
+    book_proc(c, [(float(p), float(q)) for p, q, *_ in j.get("bids", [])], [(float(p), float(q)) for p, q, *_ in j.get("asks", [])], time.time())
+
+
+def book_proc(c, bids, asks, now):
+    s = S[c]
     if not bids or not asks: return
     mid = (bids[0][0] + asks[0][0]) / 2; st = step_of(mid); rd = lambda x: round(x, 12)
     def binned(lv, down):
@@ -273,15 +386,13 @@ def cb_book(c):
 
 
 def cb_trades(c):
-    j = get(f"{CB}/products/{COINS[c]['cb']}/trades", limit=1000); s = S[c]; new = []
-    for x in reversed(j):
-        tid = x.get("trade_id")
-        if tid in s["seen"]: continue
-        s["seen"].add(tid)
-        new.append((ts_of(x["time"]), float(x["price"]), float(x["size"]), 1 if x["side"] == "sell" else -1))   # side = maker's: maker sell = taker BUY
-    if new:
-        merged = sorted(list(s["trades"]) + new); s["trades"].clear(); s["trades"].extend(merged[-20000:])
-    if len(s["seen"]) > 60000: s["seen"] = set(t for t in list(s["seen"])[-20000:])
+    """Backfill only (the live stream carries every trade): on start/reconnect, and every so often to plug any hole."""
+    s = S[c]
+    if not s.get("bf") and time.time() - s.get("bf_t", 0) < 60: return
+    j = get(f"{CB}/products/{COINS[c]['cb']}/trades", limit=1000)
+    for x in reversed(j):                                                  # side = maker's: maker sell = taker BUY
+        add_trade(c, ts_of(x["time"]), float(x["price"]), float(x["size"]), 1 if x["side"] == "sell" else -1, x.get("trade_id"))
+    s["bf"] = False; s["bf_t"] = time.time()
 
 
 def cb_candles(c):
@@ -576,7 +687,10 @@ iPhi = NormalDist().inv_cdf
 
 def comm_sv(c):
     d = S[c]["fut"]
-    if d is None or len(d) < 40: return None
+    if d is None or len(d) < 40:
+        hc = S[c]["hlc"] or []
+        if len(hc) < 40: return None
+        return max(float(np.std(np.diff(np.log([k["close"] for k in hc[-31:]])), ddof=1)), 2e-5)
     return max(float(np.std(np.diff(np.log(d.c.to_numpy(float)[-31:])), ddof=1)), 2e-5)   # same σ as the bot: 30 one-minute returns
 
 
@@ -592,10 +706,17 @@ def summary_comm(c, now):
         if kb.get("yb") is not None and kb.get("ya") is not None: out["kmid"] = (kb["yb"] + kb["ya"]) / 2
     if "kmid" in out and sv:
         zi = iPhi(min(max(out["kmid"], 0.02), 0.98)); px = K * math.exp(zi * sv * h)
-        out.update(px=px, live=True, z=zi, dist=px - K, dist_pct=(px / K - 1) * 100, sigma_usd=px * sv * h, px_src="kalshi")
-        if not s["ticks"] or now - s["ticks"][-1][0] >= 1: s["ticks"].append((now, px))
-        s["px"], s["px_t"] = px, kb["t"]
-    if s["fut_px"] and s["basis"] is not None and sv:
+        out.update(px=px, live=True, z=zi, dist=px - K, dist_pct=(px / K - 1) * 100, sigma_usd=px * sv * h, px_src="kalshi", px_k=px)
+        if not (s["hl_px"] and now - s["hl_t"] < 20):
+            if not s["ticks"] or now - s["ticks"][-1][0] >= 1: s["ticks"].append((now, px))
+            s["px"], s["px_t"] = px, kb["t"]
+    if s["hl_px"] and now - s["hl_t"] < 20 and sv:                       # live perp price at Pyth's level (preferred)
+        hp = s["hl_px"] + (s["hb"] or 0.0); zh = math.log(hp / K) / (sv * h)
+        out.update(px=hp, live=True, z=zh, dist=hp - K, dist_pct=(hp / K - 1) * 100, sigma_usd=hp * sv * h, px_src="hyperliquid",
+                   px_est=hp, est_age=now - s["hl_t"], z_fut=zh, p_fair=Phi(zh), basis=s["hb"], fut_px=s["hl_px"], est_src="hyperliquid")
+        if not s["ticks"] or now - s["ticks"][-1][0] >= 1: s["ticks"].append((now, hp))
+        s["px"], s["px_t"] = hp, s["hl_t"]
+    elif s["fut_px"] and s["basis"] is not None and sv:
         est = s["fut_px"] - s["basis"]; age = now - s["fut_t"]
         zf = math.log(est / K) / (sv * math.sqrt(max(tl - 0.5, 0) + max(age, 0) / 60 + 0.25))
         out.update(px_est=est, est_age=age, z_fut=zf, p_fair=Phi(zf), basis=s["basis"], fut_px=s["fut_px"])
@@ -698,6 +819,12 @@ def lag(c, out, now):
     if r: out["lag"] = r
 
 
+def vbars(c, now):
+    """The last 15 clock minutes of taker buy/sell $ (oldest → newest, the last one still forming)."""
+    m = int(now // 60 * 60); V = S[c]["vol"]
+    return [dict(b=(V.get(m - 60 * k) or [0, 0])[0], s=(V.get(m - 60 * k) or [0, 0])[1], t=m - 60 * k) for k in range(14, -1, -1)]
+
+
 def m_ok(out, t): return out.get("t0") is not None and t >= out["t0"] - 5
 
 
@@ -730,8 +857,20 @@ def state_comm(c, s, out, now, m):
         sh = sv * math.sqrt(max(out["tl"], 0.5)); px = out["px"]
         out["proj"] = dict(mid=px, lo80=px * math.exp(-q80 * sh), hi80=px * math.exp(q80 * sh), mu=0.0,
                            p_up=1 / (1 + math.exp(-(bl[0] + bl[1] * math.log(km / (1 - km))))))
+    tr = list(s["trades"]); out["flow1"], out["flow5"] = flow(tr, now, 60), flow(tr, now, 300)
+    if m: out["flow_win"] = flow([t for t in tr if t[0] >= m["t0"]], now, 900)
+    out["bars"] = vbars(c, now); big = HL_BIG[c]; out["big_min"] = big
+    out["big"] = [dict(t=t, px=p, q=q, usd=p * q, side="BUY" if sd > 0 else "SELL") for t, p, q, sd in tr[-4000:] if p * q >= big and now - t < 900][-12:][::-1]
+    if s["book"] and now - s["book"]["t"] < 15: out["book"] = s["book"]
+    out["hl_live"] = bool(s["hl_px"] and now - s["hl_t"] < 20); out["src"] = "hyperliquid" if out["hl_live"] else "kalshi"
+    try: out["live"] = live_read(c) if (s["hlc"] or s["lc"]) else None
+    except Exception: out["live"] = None
     d = s["candles"]; b = s["basis"] or 0.0
-    if d is not None and len(d) > 61:
+    hc = s["hlc"] or []
+    if len(hc) > 61:                                                       # moves from the live perp candles (Yahoo is ~10 min late)
+        cl = np.array([k["close"] for k in hc[-90:]] + ([s["hl_px"]] if s["hl_px"] else []), float); sd_ = float(np.std(np.diff(np.log(cl[-31:])), ddof=1)) or 1e-6
+        out["ret"] = {k: float(np.log(cl[-1] / cl[-1 - n]) / (sd_ * math.sqrt(n))) for k, n in (("r1", 1), ("r5", 5), ("r15", 15), ("r60", 60)) if len(cl) > n}
+    elif d is not None and len(d) > 61:
         cl = d.c.to_numpy(float); lr = np.diff(np.log(cl[-91:])); sd_ = float(np.std(lr[-30:], ddof=1)) or 1e-6
         out["ret"] = {k: float(np.log(cl[-1] / cl[-1 - n]) / (sd_ * math.sqrt(n))) for k, n in (("r1", 1), ("r5", 5), ("r15", 15), ("r60", 60))}
     ch = s["chart"] or {}; out["chart"] = {k: v for k, v in ch.items() if k in ("4h", "1h")}
@@ -790,11 +929,7 @@ def state(c):
     except Exception as e: out["err"] = f"projection: {e}"
     tr = list(s["trades"]); out["flow1"], out["flow5"] = flow(tr, now, 60), flow(tr, now, 300)
     if m: out["flow_win"] = flow([t for t in tr if t[0] >= m["t0"]], now, 900)
-    bars = [[0.0, 0.0] for _ in range(15)]
-    for t, p, q, sd in tr:
-        k = int((now - t) // 60)
-        if 0 <= k < 15: bars[14 - k][0 if sd > 0 else 1] += p * q
-    out["bars"] = [dict(b=b, s=s_) for b, s_ in bars]
+    out["bars"] = vbars(c, now)
     big = COINS[c]["big"]
     out["big"] = [dict(t=t, px=p, q=q, usd=p * q, side="BUY" if sd > 0 else "SELL") for t, p, q, sd in tr[-4000:] if p * q >= big and now - t < 900][-12:][::-1]
     out["big_min"] = big
@@ -1143,7 +1278,7 @@ def story(c, out, now):
 
 
 def candles_json(c):
-    if GROUP[c] != "commodity": return merged_candles(c)
+    if GROUP[c] != "commodity" or S[c]["hlc"] or S[c]["lc"]: return candles_of(c)
     d = S[c]["candles"]
     if d is None: return []
     b = (S[c]["basis"] or 0.0) if GROUP[c] == "commodity" else 0.0           # commodities: futures shifted to Pyth's level
@@ -1172,8 +1307,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/candles": return self.send(json.dumps(candles_json(self.coin(q))))
             if u.path == "/api/live":                                     # fast path for the chart: forming candle + price, ~4×/s
                 c = self.coin(q); s_ = S[c]
-                if GROUP[c] == "commodity": return self.send(json.dumps(dict(px=None)))
-                cs_ = merged_candles(c, 2)
+                cs_ = candles_of(c, 2)
                 return self.send(json.dumps(dict(px=s_["px"], t=s_["px_t"], candle=cs_[-1] if cs_ else None, prev=cs_[-2] if len(cs_) > 1 else None)))
             return self.send("not found", "text/plain", 404)
         except Exception as e: return self.send(json.dumps(dict(error=str(e), tb=traceback.format_exc()[-800:])), code=500)
@@ -1189,11 +1323,13 @@ class Handler(BaseHTTPRequestHandler):
 
 def start():
     threading.Thread(target=cb_stream, daemon=True).start(); threading.Thread(target=settle_loop, daemon=True).start()
+    threading.Thread(target=hl_stream, daemon=True).start()
     for c in COINS:
         loop(cb_ticker, 2, 5, c); loop(k_market, 5, 10, c); loop(k_book, 2, 8, c); loop(cb_candles, 15, 60, c)
-        loop(cb_book, 2, None, c); loop(cb_trades, 2, None, c); loop(k_trades, 4, None, c); loop(kr_trades, 4, None, c); loop(k_settled, 120, 600, c)
+        loop(cb_book, 2, 10, c); loop(cb_trades, 2, 5, c); loop(k_trades, 4, 20, c); loop(kr_trades, 4, 15, c); loop(k_settled, 120, 600, c)
     for c in COMMS:
         loop(k_market, 5, 15, c); loop(k_book, 2, 10, c); loop(k_trades, 4, 30, c); loop(k_settled, 60, 300, c); loop(yf_bars, 20, 120, c)
+        loop(hl_candles, 30, 120, c)
     loop(paxg, 3, 30, "GOLD")
     env = [x.strip() for x in os.getenv("NTFY_TOPICS", "").split(",")]
     for i, g in enumerate(("crypto", "commodity")):

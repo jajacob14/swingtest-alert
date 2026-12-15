@@ -223,8 +223,8 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
         <div class="rowkv"><span class="dim">Price + volatility: chance UP</span><b id="pfair">—</b></div>
         <div class="rowkv" id="avgrow" style="display:none"><span class="dim">Last-60s average (settles on this)</span><b id="avg60">—</b></div>
         <div class="onlym">
-          <div class="rowkv"><span class="dim">Futures check (Yahoo, at Pyth level)</span><b id="fest">—</b></div>
-          <div class="rowkv"><span class="dim">Futures − Pyth basis</span><b id="fbasis">—</b></div>
+          <div class="rowkv"><span class="dim" id="festL">Futures check (Yahoo, at Pyth level)</span><b id="fest">—</b></div>
+          <div class="rowkv"><span class="dim" id="fbasisL">Futures − Pyth basis</span><b id="fbasis">—</b></div>
           <div class="rowkv" id="paxgrow" style="display:none"><span class="dim">PAXG live gold token (this window)</span><b id="paxgv">—</b></div>
           <div class="foot" id="settle"></div>
         </div>
@@ -259,20 +259,20 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
     </div>
   </section>
 
-  <section class="pnl onlyc">
-    <div class="ph"><b>Buy / sell pressure</b><i>coinbase takers · kraken check</i></div>
+  <section class="pnl">
+    <div class="ph"><b>Buy / sell pressure</b><i id="prsrc">coinbase takers · kraken check</i></div>
     <div class="lbl" style="margin-bottom:4px">Last 60 s</div>
     <div class="split"><i class="b" id="sb" style="width:50%">BUY</i><i class="s" id="ss" style="width:50%">SELL</i></div>
     <div class="rowkv" style="margin-top:8px"><span class="dim">Last 5 min</span><b id="f5">—</b></div>
     <div class="rowkv"><span class="dim">This round</span><b id="fw">—</b></div>
-    <div class="vb" id="vbars"></div><div class="lbl">last 15 min · a bar a minute · green buys / pink sells</div>
+    <div class="vb" id="vbars"></div><div class="lbl" id="vbL">last 15 min · a bar a minute · green buys / pink sells</div>
     <div class="two" style="margin-top:12px">
-      <div><div class="lbl" style="margin-bottom:6px">Coinbase book <span id="bstep"></span></div><table class="lad" id="ladder"></table>
+      <div><div class="lbl" style="margin-bottom:6px"><span id="bookL">Coinbase book</span> <span id="bstep"></span></div><table class="lad" id="ladder"></table>
         <div class="rowkv"><span class="dim">Resting size ±0.1%</span><b id="imb">—</b></div>
         <div class="rowkv"><span class="dim">🚩 Pulled walls (2 min)</span><b id="fake">—</b></div></div>
       <div><div class="lbl" style="margin-bottom:6px" id="bigh">Whale tape</div><div class="feed" id="big"></div>
-        <div class="rowkv" style="margin-top:6px"><span class="dim">Kraken price / gap</span><b id="krpx">—</b></div>
-        <div class="rowkv"><span class="dim">Kraken buys (5 min)</span><b id="krf">—</b></div></div>
+        <div class="rowkv" style="margin-top:6px"><span class="dim" id="krL1">Kraken price / gap</span><b id="krpx">—</b></div>
+        <div class="rowkv"><span class="dim" id="krL2">Kraken buys (5 min)</span><b id="krf">—</b></div></div>
     </div>
   </section>
  </div>
@@ -296,7 +296,7 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
   </section>
 
   <section class="pnl">
-    <div class="ph"><b>1-min candles</b><i>target · 🎯 range · 📦 boxes · swings</i></div>
+    <div class="ph"><b>1-min candles</b><i>live · bars underneath = buy − sell $ each minute · target · 🎯 range · 📦 boxes</i></div>
     <div id="chart"></div>
   </section>
 
@@ -371,6 +371,9 @@ const base = {layout: {background: {color: "transparent"}, textColor: "#5f8f73",
   localization: {timeFormatter: fmtT}};
 const ch = LightweightCharts.createChart($("chart"), base);
 const cs = ch.addCandlestickSeries({upColor: "#3dff8f", downColor: "#ff2e6e", borderVisible: false, wickUpColor: "#3dff8f", wickDownColor: "#ff2e6e"});
+const vsr = ch.addHistogramSeries({priceScaleId: "vol", priceFormat: {type: "volume"}, lastValueVisible: false, priceLineVisible: false});
+ch.priceScale("vol").applyOptions({scaleMargins: {top: 0.8, bottom: 0}, visible: false});
+const vpt = k => ({time: k.time, value: Math.abs((k.bv || 0) - (k.sv || 0)), color: (k.bv || 0) >= (k.sv || 0) ? "#22c46a99" : "#ff2e6e99"});
 let plines = [];
 const pc = LightweightCharts.createChart($("pchart"), {...base, timeScale: {...base.timeScale, secondsVisible: true}});
 const pF = pc.addLineSeries({color: "#3dff8f", lineWidth: 2}), pK = pc.addLineSeries({color: "#5b9cff", lineWidth: 2}), pP = pc.addLineSeries({color: "#c58cff", lineWidth: 2});
@@ -380,7 +383,8 @@ async function candles(reset) {
   try {
     const d = await (await fetch(`/api/candles?coin=${coin}`)).json();
     if (reset) cs.setData([]);
-    if (d.length) { const p = dp(d[d.length - 1].close); cs.applyOptions({priceFormat: {type: "price", precision: p, minMove: 1 / 10 ** p}}); cs.setData(d); liveLast = d[d.length - 1].time; }
+    if (d.length) { const p = dp(d[d.length - 1].close); cs.applyOptions({priceFormat: {type: "price", precision: p, minMove: 1 / 10 ** p}}); cs.setData(d); vsr.setData(d.map(vpt)); liveLast = d[d.length - 1].time; }
+    else { cs.setData([]); vsr.setData([]); }
     if (reset) ch.timeScale().scrollToRealTime();
   } catch (e) {}
 }
@@ -451,13 +455,26 @@ function render(s) {
   $("stack").innerHTML = (EG.branches || ["TREND", "SCORER", "FALLBACK"]).concat(["HOLD"]).map(k => `<span class="s ${F.includes(k) && side ? "on-" + side : !side && EG.lean_branch === k ? "pend" : ""}">${k}</span>`).join('<span class="sep">›</span>')
     + `<span class="rt">THE CALL IS FINAL · NEVER SWITCHES SIDES</span>`;
   const comm = group === "commodity";
-  $("spl").textContent = comm ? `${coin} · PYTH ≈ (KALSHI-IMPLIED, LIVE)` : coin + " SPOT"; $("spsrc").textContent = comm ? `settles on Pyth's 1-min close · per ${s.unit || ""}` : `coinbase ${coin}-usd`;
+  const hl = comm && s.src === "hyperliquid";
+  $("spl").textContent = comm ? (hl ? `${coin} · PYTH ≈ HYPERLIQUID PERP (LIVE)` : `${coin} · PYTH ≈ (KALSHI-IMPLIED, LIVE)`) : coin + " SPOT";
+  $("spsrc").textContent = comm ? `settles on Pyth's 1-min close · per ${s.unit || ""}` : `coinbase ${coin}-usd`;
+  $("prsrc").textContent = comm ? (s.hl_live ? "hyperliquid perp takers · 24/7 · live" : "hyperliquid · waiting for data") : "coinbase takers (every trade) · kraken check";
+  $("bookL").textContent = comm ? "Hyperliquid book" : "Coinbase book";
+  $("krL1").textContent = comm ? "Kalshi-implied price / gap" : "Kraken price / gap"; $("krL2").textContent = comm ? "Kalshi buyers (3 min)" : "Kraken buys (5 min)";
+  $("vbL").textContent = `last 15 min · a bar a minute (newest right, still forming) · green buys / pink sells${comm ? " · perp takers" : ""}`;
+  $("festL").textContent = comm && s.est_src === "hyperliquid" ? "Kalshi-implied price (check)" : "Futures check (Yahoo, at Pyth level)";
+  $("fbasisL").textContent = comm && s.est_src === "hyperliquid" ? "Pyth − Hyperliquid basis" : "Futures − Pyth basis";
   if (comm) {
+    if (s.est_src === "hyperliquid") {
+      $("fest").innerHTML = s.px_k != null ? `${fmt(s.px_k, s.px)} <span class="dim">(${sgn(s.px_k - s.px, a => fmt(a, s.px))} vs live) · Kalshi UP ${c0(s.kmid)}</span>` : "—";
+      $("fbasis").textContent = (s.basis != null ? sgn(s.basis, a => fmt(a, s.px)) : "measuring…") + (s.fut_px ? ` (perp ${fmt(s.fut_px)})` : "");
+    } else {
     $("fest").innerHTML = s.px_est != null ? `<span class="${s.p_fair >= .5 ? "up" : "dn"}">${fmt(s.px_est)}</span> <span class="dim">(${(s.est_age / 60).toFixed(0)} min old) → UP ${pct(s.p_fair)}</span>` : `<span class="dim">loading…</span>`;
     $("fbasis").textContent = s.basis != null ? sgn(s.basis, a => fmt(a, s.px)) + (s.fut_px ? ` (futures ${fmt(s.fut_px)})` : "") : "—";
+    }
     $("paxgrow").style.display = s.paxg ? "" : "none";
     if (s.paxg) $("paxgv").innerHTML = `<span class="${s.paxg.since_open >= 0 ? "up" : "dn"}">${fmt(s.paxg.px)} · ${sgn(s.paxg.since_open, a => a.toFixed(3))}%</span>`;
-    $("settle").textContent = s.t1 ? `Settles UP if Pyth's 1-min close at ${fmtT(s.t1)} is at least the strike (Pyth's close when this window opened). Live price is worked back from Kalshi's UP price; the futures line is Yahoo, ~10 min delayed, shifted by the basis seen at recent settlements.` : "";
+    $("settle").textContent = s.t1 ? `Settles UP if Pyth's 1-min close at ${fmtT(s.t1)} is at least the strike (Pyth's close when this window opened). ${hl ? "Live price is Hyperliquid's gold/oil/metal perp (trades 24/7, every trade and book change streamed), shifted to Pyth by the basis seen at recent settlements; Kalshi's own price is shown as a check." : "Live price is worked back from Kalshi's UP price; the futures line is Yahoo, ~10 min delayed, shifted by the basis seen at recent settlements."}` : "";
     const kf = s.kflow || {};
     if (kf.share_up != null) { $("ksb").style.width = Math.max(10, kf.share_up * 100) + "%"; $("kss").style.width = Math.max(10, (1 - kf.share_up) * 100) + "%";
       $("ksb").textContent = `UP ${(kf.share_up * 100).toFixed(0)}% · ${usd(kf.yes_usd)}`; $("kss").textContent = `${usd(kf.no_usd)} · DOWN ${((1 - kf.share_up) * 100).toFixed(0)}%`; }
@@ -502,6 +519,7 @@ function render(s) {
   const kf = s.kflow || {};
   $("kflow").innerHTML = kf.share_up == null ? `<span class="dim">no trades</span>` : `${usd(kf.yes_usd)} UP / ${usd(kf.no_usd)} DOWN · <span class="${kf.share_up >= .5 ? "up" : "dn"}">${(kf.share_up * 100).toFixed(0)}% UP</span>`;
   const f1 = s.flow1 || {};
+  if (f1.share == null) { $("sb").style.width = "50%"; $("ss").style.width = "50%"; $("sb").textContent = "BUY"; $("ss").textContent = "no trades in 60 s · SELL"; }
   if (f1.share != null) { $("sb").style.width = Math.max(10, f1.share * 100) + "%"; $("ss").style.width = Math.max(10, (1 - f1.share) * 100) + "%";
     $("sb").textContent = `BUY ${(f1.share * 100).toFixed(1)}% · ${usd(f1.buy_usd)}`; $("ss").textContent = `${usd(f1.sell_usd)} · SELL ${((1 - f1.share) * 100).toFixed(1)}%`; }
   const FL = (f, id) => { $(id).innerHTML = !f || f.share == null ? "—" : `<span class="${f.share >= .5 ? "up" : "dn"}">${(f.share * 100).toFixed(0)}% bought</span> <span class="dim">${usd(f.buy_usd)} / ${usd(f.sell_usd)}</span>`; };
@@ -509,6 +527,7 @@ function render(s) {
   const bars = s.bars || [], vm = Math.max(1e-9, ...bars.map(x => x.b + x.s));
   $("vbars").innerHTML = bars.map(x => `<div><i style="background:var(--g2);height:${x.b / vm * 60}px"></i><i style="background:var(--p);height:${x.s / vm * 60}px"></i></div>`).join("");
   const b = s.book;
+  if (!b) { $("ladder").innerHTML = `<tr><td class="dim">${comm ? "waiting for the Hyperliquid book…" : "loading…"}</td></tr>`; $("imb").textContent = "—"; }
   if (b) {
     const mx = Math.max(...b.asks.map(x => x[1]), ...b.bids.map(x => x[1]), 1e-9), fl = new Set((b.fake_lv || []).map(x => Number(x[1]).toFixed(8)));
     const row = (p, q, sd) => `<tr><td class="${sd === "s" ? "dn" : "up"}">${fmt(p, s.px)}${fl.has(Number(p).toFixed(8)) ? " 🚩" : ""}${q >= 4 * b.med ? ' <span class="am">wall</span>' : ""}</td><td class="q">${q.toFixed(q >= 100 ? 0 : 2)}</td><td style="width:40%"><div class="fill" style="background:${sd === "s" ? "var(--p)" : "var(--g2)"};width:${q / mx * 100}%"></div></td></tr>`;
@@ -519,9 +538,14 @@ function render(s) {
   }
   $("bigh").textContent = `Whale tape ≥ ${usd(s.big_min)} (15 min)`;
   $("big").innerHTML = (s.big || []).slice(0, 8).map(x => `<div><span class="${x.side === "BUY" ? "up" : "dn"}">${x.side}</span> ${usd(x.usd)} @ ${fmt(x.px, s.px)} <span class="dim">${ago(x.t)}</span></div>`).join("") || `<div class="dim">none</div>`;
+  if (comm) {
+    $("krpx").innerHTML = s.px_k == null ? "—" : `${fmt(s.px_k, s.px)} <span class="dim">(${s.px ? sgn(s.px_k - s.px, a => fmt(a, s.px)) : ""})</span>`;
+    const kq = s.kflow || {}; $("krf").innerHTML = kq.share_up == null ? `<span class="dim">no trades</span>` : `<span class="${kq.share_up >= .5 ? "up" : "dn"}">${(kq.share_up * 100).toFixed(0)}% UP</span> <span class="dim">${usd(kq.yes_usd)} / ${usd(kq.no_usd)}</span>`;
+  } else {
   const kr = s.kraken || {};
   $("krpx").innerHTML = kr.px == null ? "—" : `${fmt(kr.px, s.px)} <span class="dim">(${s.px ? sgn(kr.px - s.px, a => fmt(a, s.px)) : ""})</span>`;
   $("krf").innerHTML = kr.share == null ? "—" : `<span class="${kr.share >= .5 ? "up" : "dn"}">${(kr.share * 100).toFixed(0)}%</span> <span class="dim">${usd(kr.buy_usd)} / ${usd(kr.sell_usd)}</span>`;
+  }
   const R = s.ret || {}, tc = (k, v, cap) => `<div class="tc"><span class="lbl">${k}</span><b class="${v == null ? "" : v >= 0 ? "up" : "dn"}">${v == null ? "—" : sgn(v, a => a.toFixed(2)) + "σ"}</b>
       <div class="z">${v == null ? "" : `<i class="${v < 0 ? "n" : ""}" style="left:${v >= 0 ? 50 : 50 - Math.min(3, -v) / 3 * 50}%;width:${Math.min(3, Math.abs(v)) / 3 * 50}%"></i>`}</div><div class="cap">${cap}</div></div>`;
   $("tel").innerHTML = tc("RET 1M", R.r1, "last minute") + tc("RET 5M", R.r5, "5 minutes") + tc("RET 15M", R.r15, "15 minutes") + tc("RET 60M", R.r60, "1 hour")
@@ -604,12 +628,12 @@ async function poll() {
 tabs(); candles(true); poll();
 let liveBusy = false, liveLast = 0;
 async function liveTick() {                       // forming candle straight from the price stream, ~4x a second
-  if (liveBusy || group !== "crypto" || document.hidden) return; liveBusy = true;
+  if (liveBusy || document.hidden) return; liveBusy = true;
   try {
     const j = await (await fetch(`/api/live?coin=${coin}`)).json();
     if (j.candle) {
-      if (j.prev && j.prev.time >= liveLast && j.prev.time < j.candle.time) { try { cs.update(j.prev); liveLast = j.prev.time; } catch (e) {} }
-      if (j.candle.time >= liveLast) { try { cs.update(j.candle); liveLast = j.candle.time; } catch (e) {} }
+      if (j.prev && j.prev.time >= liveLast && j.prev.time < j.candle.time) { try { cs.update(j.prev); vsr.update(vpt(j.prev)); liveLast = j.prev.time; } catch (e) {} }
+      if (j.candle.time >= liveLast) { try { cs.update(j.candle); vsr.update(vpt(j.candle)); liveLast = j.candle.time; } catch (e) {} }
     }
   } catch (e) {} finally { liveBusy = false; }
 }

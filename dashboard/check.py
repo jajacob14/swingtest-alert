@@ -6,6 +6,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import live
 from http.server import ThreadingHTTPServer
 
+SIDECHK = []                                        # Hyperliquid: does side "B" (taker buy) trade at/above the mid?
+_orig_add = live.add_trade
+def _wrap(c, t, p, q, sd, tid=None):
+    if live.GROUP[c] == "commodity" and live.S[c]["hl_px"]: SIDECHK.append((c, sd, p, live.S[c]["hl_px"]))
+    return _orig_add(c, t, p, q, sd, tid)
+live.add_trade = _wrap
 live.start()
 FOC = ("BTC", "SOL", "GOLD", "WTI", "NATGAS")
 def focus():
@@ -45,5 +51,33 @@ for c in live.MARKETS:
     print("   comm", {k: s.get(k) for k in ("group", "closed", "px_src", "px_est", "est_age", "basis", "z_fut", "p_fair", "paxg", "whale_min")}, "| kflow", s.get("kflow"), "| kwhales", (s.get("kwhales") or [])[:3], "| settled", len(s.get("settled") or []))
     print("   calls", [(x.get("tk"), x["side"], x["branch"], x.get("ask"), x.get("peak"), x["minute"], x.get("result")) for x in (s.get("calls") or [])[:8]])
     if c in ("BTC", "GOLD"): print(f"STATEJSON{c} " + json.dumps(dict(state=s, candles=cd[-90:]), default=float))
+print("\n==== LIVE FEED CHECK (every market) ====")
+now = time.time()
+for c in live.MARKETS:
+    S = live.S[c]; st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/state?coin={c}").read())
+    cd = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/candles?coin={c}").read())
+    lv = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8090/api/live?coin={c}").read())
+    f1, f5 = st.get("flow1") or {}, st.get("flow5") or {}; bars = st.get("bars") or []
+    print(f"{c:9s} px {st.get('px')} src {st.get('px_src', 'coinbase')} age {round(now - S['px_t'], 1) if S['px_t'] else None}s | trades {len(S['trades'])} "
+          f"flow1 n {f1.get('n')} share {f1.get('share') and round(f1['share'], 2)} | flow5 n {f5.get('n')} | bars$ {[round(x['b'] + x['s']) for x in bars[-4:]]} "
+          f"| book {'yes' if st.get('book') else 'no'} | candles {len(cd)} last {cd[-1]['time'] if cd else None} age {round(now - cd[-1]['time']) if cd else None}s "
+          f"bv/sv {[(round(k.get('bv', 0)), round(k.get('sv', 0))) for k in cd[-3:]]} | live candle {lv.get('candle')} | hl_live {st.get('hl_live')} hb {S.get('hb')} "
+          f"px_k {st.get('px_k')}")
+# stream completeness: base volume of the last 2 closed minutes, our tape vs Coinbase's own candle
+for c in ("BTC", "ETH", "SOL", "DOGE", "HYPE"):
+    try:
+        m = int(now // 60 * 60) - 120
+        ours = [sum(q for t, p, q, sd in list(live.S[c]["trades"]) if mm <= t < mm + 60) for mm in (m, m + 60)]
+        j = live.get(f"{live.CB}/products/{c}-USD/candles", granularity=60, start=m, end=m + 120)
+        cbv = {int(x[0]): x[5] for x in j}
+        print(f"VOLCHECK {c}: ours {[round(x, 4) for x in ours]} coinbase {[round(cbv.get(mm, -1), 4) for mm in (m, m + 60)]}")
+    except Exception as e: print("VOLCHECK", c, "ERR", e)
+import collections
+agg = collections.defaultdict(lambda: [0, 0, 0, 0])
+for c, sd, p, mid in SIDECHK:
+    a = agg[c]
+    if sd > 0: a[0] += 1; a[1] += p >= mid
+    else: a[2] += 1; a[3] += p <= mid
+print("HL SIDECHECK (B trades at/above mid, A trades at/below mid):", {c: f"B {a[1]}/{a[0]} · A {a[3]}/{a[2]}" for c, a in agg.items()})
 print("\nfeed", len(s.get("feed") or []), "pushes seen; last titles:", [x["title"][:60] for x in (s.get("feed") or [])[:3]])
 print("DASHCHECK OK")
