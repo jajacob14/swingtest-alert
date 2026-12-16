@@ -52,11 +52,12 @@ def kstats(rows):
 
 # ================= S. spot whales (Binance futures aggTrades) =================
 SPOT_MV = {}
-if K.CRYPTO:
+PART = os.getenv("WH_PART", "SK")
+if K.CRYPTO and "S" in PART:
     days = [(datetime.now(timezone.utc).date() - timedelta(d)).isoformat() for d in range(1, NDAYS + 1)]
     RB = [(0.25, 0.5), (0.5, 1), (1, 2), (2, 5), (5, 10), (10, 25), (25, 1e9)]
     ALL = []
-    for c in [K.comm_of(m) for m in K.COMMS]:
+    for c in K.COMMS:
         for day in days:
             u = f"https://data.binance.vision/data/futures/um/daily/aggTrades/{c}USDT/{c}USDT-aggTrades-{day}.zip"
             d = None
@@ -117,7 +118,7 @@ if K.CRYPTO:
     # carry R to Coinbase $: Coinbase's typical minute volume now
     P("\n  Coinbase equivalent of R (typical $ per minute, last 5 h):")
     CB = {}
-    for c in [K.comm_of(m) for m in K.COMMS]:
+    for c in K.COMMS:
         try:
             j = requests.get(f"https://api.exchange.coinbase.com/products/{c}-USD/candles", params=dict(granularity=60), timeout=15).json()
             v = np.array([x[4] * x[5] for x in j]) if isinstance(j, list) and j else None
@@ -148,10 +149,10 @@ def kreport(O, title):
                 P(f"      against it            : {kstats(pr[~fav].tolist())}")
 
 
-if K.CRYPTO:
+if K.CRYPTO and "K" in PART:
     rows = []; since = time.time() - KDAYS * 86400
     for m_ in K.COMMS:
-        c = K.comm_of(m_); ws = K.settled_windows(m_, since)
+        c = m_; ws = K.settled_windows(m_, since)
         for w in ws:
             t1 = K.ts_of(w["close_time"]); tr = sorted(K.ticker_trades(w["ticker"], t1 - 900, t1))
             cur = None
@@ -163,7 +164,7 @@ if K.CRYPTO:
         P(f"  Kalshi {c}: {len(ws)} windows · {time.time() - T0:.0f}s")
     O = pd.DataFrame(rows, columns=["c", "t", "sd", "usd"])
     if len(O): kreport(O, f"K · Kalshi crypto whales · last {KDAYS} days (orders = same-side fills ≤1 s apart)")
-else:
+elif not K.CRYPTO:
     X = kd[kd.bf.abs() > 0].copy(); X["sd"] = np.sign(X.bf); X["usd"] = X.bf.abs(); X["t"] = X.ts - 60     # flow inside the minute ending at ts
     kreport(X[["c", "t", "sd", "usd"]], "K · Kalshi commodity big-money flow per minute (trades ≥ $100, summed by side within the minute)")
 P(f"\nWHALES DONE · {time.time() - T0:.0f}s")
