@@ -29,7 +29,7 @@ def band(conf):
 class Stages:
     def __init__(self):
         self.lk = threading.Lock(); self.rows = []; self.coef = {}; self.tested = {}
-        self.feed = {}; self.whales = deque(maxlen=300); self.wseen = set(); self.cur = {}
+        self.feed = {}; self.whales = deque(maxlen=300); self.wseen = set(); self.cur = {}; self.sig = {}
         self.alert_topic = ""; self.push_t = {}; self.push_day = [None, 0]
         try:
             j = json.load(open(PATH)); self.rows = j.get("rows", [])[-6000:]; self.alert_topic = j.get("alert_topic", "")
@@ -90,20 +90,12 @@ class Stages:
                          ask=round(a_, 2) if a_ is not None else None, kmid=round(km, 3), verdict=verdict, result=None,
                          value=bool(a_ is not None and cf - a_ - fee(a_) >= 0.03))
                 self.rows.append(r); mine.append(r); new.append(r)
-        for r in new:
-            v = f" · {r['verdict']} {LABEL['OPENING' if r['stage'] == 'CHECKIN' else 'CHECKIN']}" if r["verdict"] else ""
-            self.add_feed(c, tk, now, f"{'🔒 ' if r['stage'] == 'FINAL' else ''}{LABEL[r['stage']]}: {'▲' if r['side'] == 'UP' else '▼'} {r['side']} {max(r['p'], 1 - r['p']) * 100:.0f}% ({r['band']}){v}"
-                                       + (f" · ask {r['ask'] * 100:.0f}¢" + (" · value" if r["value"] else "") if r["ask"] is not None else ""), "stage")
         if new: self.save(force=True)
-        # ---- 2-minute feed line ----
-        minute = (now - (t1 - 900)) / 60; slot = int(minute // FEED_EVERY)
-        last = self.cur.get(key)
-        if slot >= 1 and (not last or last["slot"] != slot):
-            self.add_feed(c, tk, now, self.brief(out, extra, p, last), "tick")
-        self.cur[key] = dict(slot=slot if slot >= 1 else (last or {}).get("slot", 0), p=p)
-        for k in [k for k in self.cur if k[0] == c and k[1] != tk]: self.cur.pop(k, None)
+        # ---- key signals for the next few minutes (bullish / bearish events + whales; no routine lines) ----
+        try: self.signals(c, out, now, extra, x, km)
+        except Exception: pass
         return dict(p=p, side=side, conf=conf, band=band(conf), stage_now=cur_stage, ask=ask, x={k: round(v, 3) for k, v in x.items()},
-                    rows=[dict(r) for r in mine], feed=list(self.feed.get(key, []))[::-1][:5], record=self.record(c), tested=self.tested.get(g))
+                    rows=[dict(r) for r in mine], feed=self.top5(key, now), record=self.record(c), tested=self.tested.get(g))
 
     def brief(self, out, extra, p, last):
         side = "UP" if p >= 0.5 else "DOWN"; parts = [f"min {int(extra.get('minute') or 0)}"]
@@ -128,8 +120,70 @@ class Stages:
         if fl is not None: parts.append(f"buyers {fl * 100:.0f}%")
         return " · ".join(parts)
 
+    SIG_COOL = 120                                                                # same kind of signal at most every 2 min per market
+
+    def signals(self, c, out, now, extra, x, km):
+        """Only events that matter for the next few minutes: price crossing the target, sharp 1-min moves, Kalshi swings,
+        support/resistance likely to break, TradingView turning STRONG BUY/SELL, one-sided buying, new 5m gaps,
+        wick rejections and 3-candle runs as a 5m candle closes. Each is tagged ▲ BULLISH or ▼ BEARISH."""
+        tk = out["tk"]; st = self.sig.setdefault((c, tk), {}); fn = extra["fnum"]; px = out.get("px") or out.get("px_est")
+        for k in [k for k in self.sig if k[0] == c and k[1] != tk]: self.sig.pop(k, None)
+        ev = []
+        d = out.get("dist")
+        if d is not None and out.get("strike"):
+            sg = 1 if d >= 0 else -1
+            if st.get("side") is not None and sg != st["side"]:
+                ev.append(("cross", sg, f"price crossed {'above' if sg > 0 else 'below'} the target {fn(out['strike'], px)}"))
+            st["side"] = sg
+        r1 = (out.get("ret") or {}).get("r1")
+        if r1 is not None and abs(r1) >= 1.5:
+            ev.append(("move", 1 if r1 > 0 else -1, f"sharp {'rise' if r1 > 0 else 'drop'} of {abs(r1):.1f}σ in the last minute"))
+        dm = x.get("dmid1") or 0.0
+        if abs(dm) >= 0.08:
+            ev.append(("kswing", 1 if dm > 0 else -1, f"Kalshi UP {'jumped' if dm > 0 else 'fell'} {abs(dm) * 100:.0f}¢ in a minute (now {km * 100:.0f}¢)"))
+        lv = out.get("lvl") or {}
+        for k, nm, tone in (("S", "support", -1), ("R", "resistance", 1)):
+            L = lv.get(k); on = bool(L and L.get("brk") is not None and L["brk"] >= 0.65)
+            if on and not st.get("lv" + k): ev.append(("lv" + k, tone, f"{nm} {fn(L['px'], px)} likely to break before the close ({L['brk'] * 100:.0f}%)"))
+            st["lv" + k] = on
+        tv = (out.get("tv") or {}).get("tf") or {}
+        for tf in ("1", "5"):
+            lab = str((tv.get(tf) or {}).get("lab", "")).upper()
+            strong = "STRONG BUY" if "STRONG BUY" in lab else "STRONG SELL" if "STRONG SELL" in lab else ""
+            if strong and st.get("tv" + tf) != strong: ev.append(("tv" + tf, 1 if "BUY" in strong else -1, f"TradingView {tf}m turned {strong}"))
+            st["tv" + tf] = strong
+        f1 = out.get("flow1") or {}; sh = f1.get("share")
+        if sh is not None and (f1.get("n") or 0) >= 20:
+            lv_ = 1 if sh >= 0.70 else -1 if sh <= 0.30 else 0
+            if lv_ and st.get("pr") != lv_: ev.append(("pr", lv_, f"{'buyers' if lv_ > 0 else 'sellers'} took {max(sh, 1 - sh) * 100:.0f}% of the last minute's volume"))
+            st["pr"] = lv_
+        r5 = (out.get("live") or {}).get("5m") or {}
+        gp = r5.get("gap"); gk = (gp["dir"], round(gp["lo"], 10), round(gp["hi"], 10)) if gp else None
+        if gp and st.get("gap") is not None and st["gap"] != gk:
+            ev.append(("gap", 1 if gp["dir"] > 0 else -1, f"new 5m {'bullish' if gp['dir'] > 0 else 'bearish'} fair value gap {fn(gp['lo'], px)}–{fn(gp['hi'], px)}"))
+        st["gap"] = gk if gp else st.get("gap", 0)
+        if r5 and r5.get("left") is not None and r5["left"] <= 40:           # judge the 5m candle as it closes
+            cid = int(now // 300)
+            if st.get("c5") != cid:
+                st["c5"] = cid
+                if r5.get("wick"): ev.append(("wick", 1 if r5["wick"] > 0 else -1, f"5m candle closing with {'a lower' if r5['wick'] > 0 else 'an upper'}-wick rejection"))
+                if r5.get("run"): ev.append(("run", 1 if r5["run"] > 0 else -1, f"3 {'green' if r5['run'] > 0 else 'red'} 5m candles in a row"))
+        ORDER = ["cross", "lvS", "lvR", "kswing", "move", "tv1", "tv5", "pr", "gap", "wick", "run"]
+        ev = [e for e in ev if e[0] == "cross" or now - st.get("t_" + e[0], 0) >= self.SIG_COOL]
+        ev.sort(key=lambda e: ORDER.index(e[0]))
+        for kind, tone, txt in ev[:2]:                                    # at most 2 new lines per update: the most important first
+            st["t_" + kind] = now
+            self.add_feed(c, tk, now, f"{'▲ BULLISH' if tone > 0 else '▼ BEARISH'} · {txt}", "bull" if tone > 0 else "bear")
+
+    def top5(self, key, now):
+        """The 5 lines shown: whales from the last 5 min always stay in; the rest are the newest signals."""
+        allf = list(self.feed.get(key, []))
+        keep = [f for f in allf if f["kind"].startswith("whale") and now - f["t"] <= 300][-5:]
+        rest = [f for f in allf if f not in keep]
+        return sorted(keep + rest[-(5 - len(keep)):] if len(keep) < 5 else keep, key=lambda f: f["t"], reverse=True)
+
     def add_feed(self, c, tk, now, txt, kind):
-        q = self.feed.setdefault((c, tk), deque(maxlen=5)); q.append(dict(t=int(now), txt=txt, kind=kind))
+        q = self.feed.setdefault((c, tk), deque(maxlen=20)); q.append(dict(t=int(now), txt=txt, kind=kind))
         for k in [k for k in self.feed if k[0] == c and k[1] != tk]:
             if len(self.feed) > 60: self.feed.pop(k, None)
 
@@ -181,7 +235,18 @@ class Stages:
             wid = f"{w['c']}|{w['src']}|{w['side']}|{int(w['t'])}"
             if wid in self.wseen: continue
             self.wseen.add(wid); w["id"] = wid
-            if w["alert"]: self.whales.append(w); self.push(w)          # top banner only (not in the update box)
+            if w["alert"]:
+                self.whales.append(w); self.push(w)
+                if not tk: continue
+                bull = w["side"] in ("UP", "BUY"); big = " BIG" if w.get("big") else ""
+                u = w["usd"]; us = f"${u / 1000:,.1f}K" if u < 1e5 else f"${u / 1000:,.0f}K" if u < 1e6 else f"${u / 1e6:,.1f}M"
+                if w["kind"] == "spot":
+                    short = f"{us} {w['src']} {w['side']} · {w['R']:.1f}× a normal minute in one order" + (" (moved price ~1σ in testing)" if w["g"] == "crypto" else "")
+                elif w["g"] == "crypto":
+                    short = f"{us} Kalshi {w['side']} at {w['px'] * 100:.0f}¢ · with the favourite (won 98% in testing)"
+                else:
+                    short = f"{us} Kalshi {w['side']} at {w['px'] * 100:.0f}¢ · against the favourite (moved Kalshi ~31¢ in testing)"
+                self.add_feed(w["c"], tk, now, f"🐋{big} WHALE {'▲' if bull else '▼'} {short}", "whale" + (" bull" if bull else " bear"))
         if len(self.wseen) > 5000: self.wseen = {w["id"] for w in self.whales}
 
     def recent_whales(self, now, sec=900):

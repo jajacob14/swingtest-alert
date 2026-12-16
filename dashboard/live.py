@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-16.9 · 🐋 whales $5K+ (🐋🐋 $10K+) in a right-side stack · 🐋 whale tiers from backtests (position-altering / confirms / against) · alerts only for the market on screen · 3-stage calls on every market (opening 13m · check-in 10m · 🔒 final 5m) · 2-min live feed · 🐋 whale alerts"
+VERSION = "2026-12-16.10 · KEY SIGNALS box: whales $5K+ and bullish/bearish signals for the next few min · 🐋 whale tiers from backtests (position-altering / confirms / against) · alerts only for the market on screen · 3-stage calls on every market (opening 13m · check-in 10m · 🔒 final 5m) · 2-min live feed · 🐋 whale alerts"
 import engine as EN
 import dellmodel as DM
 import learn as LN                                               # the Dell learning from its own results (learn.json)
