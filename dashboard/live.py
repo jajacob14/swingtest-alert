@@ -21,8 +21,9 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-16.2 · Dell calls only on BTC ETH SOL XRP DOGE (other markets data only until viable) · live trade streams for every market (Coinbase all coins, Hyperliquid commodities) · per-minute buy/sell bars on the chart · 5-min bearish gap gate · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-16.3 · Dell computes its own model % (all crypto) · calls on BTC ETH SOL XRP DOGE BNB ZEC · HYPE NEAR commodities data only · live trade streams for every market (Coinbase all coins, Hyperliquid commodities) · per-minute buy/sell bars on the chart · 5-min bearish gap gate · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
+import dellmodel as DM                                           # the Dell's own model % (the bots' exact model code, run here)
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
 EP = {"crypto": EN.load("crypto"), "commodity": EN.load("commodity")}
@@ -820,8 +821,8 @@ def lag(c, out, now):
     if "p_fair" in out:                                                                       # price-only gap (info)
         du, dd = out["p_fair"] - kb["ya"], kb["yb"] - out["p_fair"]
         r["price"] = dict(side="UP" if du >= dd else "DOWN", disc=max(du, dd))
-    bm = BOT["model"].get(c)
-    if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE:
+    bm = model_of(c, out, now)
+    if bm:
         ask = kb["ya"] if bm["side"] == "UP" else 1 - kb["yb"]; disc = bm["p"] - ask; sg = 1 if bm["side"] == "UP" else -1
         r.update(side=bm["side"], disc=disc, ask=ask, model=bm["p"], age=now - bm["t"], tested=bm["side"] in LAG_SIDES,
                  on=disc >= LAG_MIN and 0.40 <= ask <= 0.70 and bm["side"] in LAG_SIDES)
@@ -846,6 +847,16 @@ def vbars(c, now):
 
 
 def m_ok(out, t): return out.get("t0") is not None and t >= out["t0"] - 5
+
+
+def model_of(c, out, now):
+    """Model % for this window: the Dell's own reading (every minute, all crypto coins) first, else the phone bot's push."""
+    if out.get("t1"):
+        o = DM.get(c, out["t1"], now)
+        if o: return dict(side=o["side"], p=o["p"], t=o["t"], src="dell")
+    bm = BOT["model"].get(c)
+    if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE: return dict(bm, src="bot")
+    return None
 
 
 def kalshi_flow(s, now, m, out, whale):
@@ -1017,9 +1028,15 @@ def book_feats(c, out, now):
     return 1 / (1 + math.exp(-max(-30, min(30, zz))))
 
 
-CALL_MKTS = ("BTC", "ETH", "SOL", "XRP", "DOGE")             # user: calls only where the tested LAG rule fits; the rest are sunset (data only) until viable
-SUNSET_WHY = ("Calls off on this market: the Dell's LAG rule runs only on BTC, ETH, SOL, XRP and DOGE, the markets the bot sends its model % for "
-              "and where the rule tested well. This market is data only until its own rule passes testing.")
+# user: calls only where the tested LAG rule fits; the rest are sunset (data only) until viable. The Dell now computes the
+# model % itself for all 9 coins (dellmodel.py), so the test per coin decides (research_lagcoin.py, 9-coin model, 12-09 → 12-16,
+# DOWN · 4-8 min · 40-70¢ · gap ≥ 5¢; kept if positive overall and neither half below −5%/$):
+#   BNB +22% (n 45) · BTC +20% · DOGE +18% · ETH +14% · SOL +15% · XRP +20% · ZEC +13% (n 53)  -> calls on
+#   HYPE +2% (older −6%) · NEAR −7% (both halves negative)                                     -> data only
+#   commodities: the rule tested 56% right, +3%/$ (older half −1%)                              -> data only
+CALL_MKTS = ("BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "ZEC")
+SUNSET_WHY = ("Calls off on this market: in the per-coin test the Dell's LAG rule didn't hold up here (HYPE +2%/$ with a losing older half, "
+              "NEAR −7%/$, commodities +3%/$ with a losing older half). Live data only until a rule passes testing.")
 
 
 def run_engine(c, out, now, comm, age):
@@ -1038,8 +1055,8 @@ def run_engine(c, out, now, comm, age):
     x = dict(tl=out.get("tl") or 0, z=out.get("z_fut") if comm else out.get("z"), kmid=out.get("kmid"), yb=kb.get("yb"), ya=kb.get("ya"),
              r1=r.get("r1"), r5=r.get("r5"), r15=r.get("r15"), r60=r.get("r60"), tr1=trn("1h"), tr4=trn("4h"), flow=flow, age=age,
              infvg5=((out.get("live") or {}).get("5m") or {}).get("infvg") if not comm else None)
-    bm = BOT["model"].get(c)                                     # the bot's model % (from its pushes) for the tested ⏱ LAG
-    if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE: x["model"] = dict(side=bm["side"], p=bm["p"])
+    bm = model_of(c, out, now)                                   # model % for the tested ⏱ LAG: the Dell's own, else the bot's push
+    if bm: x["model"] = dict(side=bm["side"], p=bm["p"])
     if not comm and "BOOK" in EP[GROUP[c]]["branches"]:
         try: x["book_p"] = book_feats(c, out, now); out["book_p"] = x["book_p"]
         except Exception as e: S[c]["err"] = f"book model: {str(e)[:60]}"
@@ -1119,8 +1136,9 @@ def terminal(c, out, now):
     out["trouble"] = False                                        # user: a call never looks like it changes once made
     why = o.get("why") or ""
     if not side and not o.get("off") and EN.special(P) and "LAG" in P["branches"]:
-        if not topic_on(c): why = "LAG needs the bot's model %: type your ntfy topic above to turn on calls"
-        elif not BOT["model"].get(c) or not m_ok(out, BOT["model"][c]["t"]): why += " · waiting for the bot's model % for this window"
+        if not model_of(c, out, now):
+            mi = DM.INFO.get(DM.OF.get(c)) or {}
+            why += (" · model: " + mi["err"]) if mi.get("err") else " · waiting for this minute's model reading"
     bc, lk, lg = out.get("bot") or {}, out.get("lock") or {}, out.get("lag") or {}
     if bc.get("kind") in ("CALL", "HOLDING", "LOCK", "FLIPPED") and bc.get("side"): old = dict(side=bc["side"], txt=bc["line"])
     elif bc.get("kind"): old = dict(side=None, txt=bc["line"])
@@ -1192,7 +1210,7 @@ def usd_s(v): return f"${v / 1e6:.2f}M" if v >= 1e6 else f"${v / 1e3:.1f}K" if v
 
 
 BRIEF_LAB = {"🧭": "CALL", "🧪": "TESTED", "📍": "PRICE", "🛢": "FUTURES", "🪙": "FUTURES", "🟡": "PAXG", "🎯": "PROJECTED",
-             "📊": "BACKTEST", "📈": "MOVES", "📦": "LEVELS", "💸": "PRESSURE", "🕘": "LAST 10", "🤖": "OLD BOT", "⏳": "NEXT", "🕯": "CANDLES"}
+             "📊": "BACKTEST", "📈": "MOVES", "📦": "LEVELS", "💸": "PRESSURE", "🕘": "LAST 10", "🤖": "OLD BOT", "🧠": "MODEL", "⏳": "NEXT", "🕯": "CANDLES"}
 
 
 def story(c, out, now):
@@ -1219,6 +1237,17 @@ def story(c, out, now):
                           + (f" · {tt['halves']}" if tt.get("halves") else ""), tone="",
                           s=f"{tt['right'] * 100:.0f}% · {tt['per'] * 100:+.0f}%/$ · {tt['days']}d"))
     elif EG: L.append(dict(k="🧪", t="engine settings not backtested for this market group yet", tone="", s="not backtested"))
+    if not comm:                                                 # 🧠 the model % the LAG rule uses: the Dell's own, the bot's push beside it
+        o = DM.get(c, out["t1"], now) if out.get("t1") else None; bm = BOT["model"].get(c)
+        bp = bm if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE else None
+        mi = DM.INFO.get(DM.OF.get(c)) or {}
+        if o:
+            t = (f"Dell model {o['side']} {o['p'] * 100:.0f}% (read {now - o['t']:.0f}s ago, {o['tl']:.1f} min left; same code as the phone bot"
+                 + (", live-corrected" if o.get("cal") else "") + f", model from {mi.get('src', '?')}) · Kalshi {o['mid'] * 100:.0f}% UP")
+            if bp: t += f" · phone bot pushed {bp['side']} {bp['p'] * 100:.0f}%" + (" (matches)" if bp["side"] == o["side"] and abs(bp["p"] - o["p"]) <= 0.03 else " (differs: timing or correction)")
+            L.append(dict(k="🧠", t=t, tone="up" if o["side"] == "UP" else "dn", s=f"{o['side']} {o['p'] * 100:.0f}% · Dell"))
+        elif bp: L.append(dict(k="🧠", t=f"phone bot's model {bp['side']} {bp['p'] * 100:.0f}% (Dell reading not ready)", tone="", s=f"{bp['side']} {bp['p'] * 100:.0f}% · bot"))
+        else: L.append(dict(k="🧠", t="model: " + (mi.get("err") or "first reading comes a minute into the window (3-14.6 min left)"), tone="", s="waiting"))
     if px and K:
         d = px - K
         L.append(dict(k="📍", t=(f"Pyth ≈ {fnum(px)} (Kalshi-implied, live) " if comm else f"{c} {fnum(px)} ")
@@ -1359,6 +1388,7 @@ class Handler(BaseHTTPRequestHandler):
 def start():
     threading.Thread(target=cb_stream, daemon=True).start(); threading.Thread(target=settle_loop, daemon=True).start()
     threading.Thread(target=hl_stream, daemon=True).start()
+    threading.Thread(target=DM.loop, args=(lambda: {c: S[c]["mk"] for c in COINS if S[c].get("mk")}, lambda m: print("  " + m, flush=True)), daemon=True).start()
     for c in COINS:
         loop(cb_ticker, 2, 5, c); loop(k_market, 5, 10, c); loop(k_book, 2, 8, c); loop(cb_candles, 15, 60, c)
         loop(cb_book, 2, 10, c); loop(cb_trades, 2, 5, c); loop(k_trades, 4, 20, c); loop(kr_trades, 4, 15, c); loop(k_settled, 120, 600, c)

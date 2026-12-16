@@ -2062,6 +2062,10 @@ def live_learn(force=False):
             bm, bk = float(np.mean((g.p - y) ** 2)), float(np.mean((g.mid - y) ** 2))
             out[m] = dict(a=float(np.clip(w[0], -0.5, 0.5)), b=float(np.clip(w[1], 0.0, 1.5)), n=len(g), bm=round(bm, 4), bk=round(bk, 4))
         _LL["pcal"] = out
+        try:                                                     # shared with the Dell dashboard (it runs this same model code)
+            pc = {"pcal": {m: dict(a=round(v["a"], 2), b=round(v["b"], 2)) for m, v in out.items()}}
+            if load_json(f"{DIR}/pcal.json", {}).get("pcal") != pc["pcal"]: save_json(f"{DIR}/pcal.json", dict(pc, t=int(now)))
+        except Exception as e: print("pcal.json:", e, flush=True)
     except Exception as e: print("live_learn leans:", e, flush=True)
 
 
