@@ -4,3 +4,5 @@ dashboard/ntfy_topic.txt
 dashboard/ntfy_topic_commodity.txt
 dashboard/engine_calls.json
 dashboard/learn.json
+dashboard/stage_calls.json
+dashboard/stage_calls.json.tmp

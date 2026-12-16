@@ -21,11 +21,14 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-16.5 · 📐 break forecast notes + support gate · compact briefing · Dell learns from its own calls"
+VERSION = "2026-12-16.6 · 3-stage calls on every market (opening 13m · check-in 10m · 🔒 final 5m) · 2-min live feed · 🐋 whale alerts"
 import engine as EN
 import dellmodel as DM
 import learn as LN                                               # the Dell learning from its own results (learn.json)
-LEARN = LN.Learn()                                           # the Dell's own model % (the bots' exact model code, run here)
+LEARN = LN.Learn()
+import stages as SG                                              # 3-stage calls on every market, 2-min feed, whale alerts
+STG = SG.Stages()
+SLOCK = {}                                                       # one state() at a time per market (page + background sweep)                                           # the Dell's own model % (the bots' exact model code, run here)
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
 EP = {"crypto": EN.load("crypto"), "commodity": EN.load("commodity")}
@@ -994,7 +997,7 @@ def state_comm(c, s, out, now, m):
         pg = out.get("paxg")
         if pg and abs(pg["since_open"]) > 0.03 and (pg["since_open"] > 0) != (sd == "UP"): warn.append(f"PAXG (live gold) is {pg['since_open']:+.2f}% this window")
         out["consistency"] = dict(side=sd, k_side=k_side, warn=warn)
-    terminal(c, out, now)
+    terminal(c, out, now); stage_step(c, out, now)
     return out
 
 
@@ -1060,7 +1063,7 @@ def state(c):
         if fl_side is not None and fl_side < 0.35 and out["flow1"]["n"] > 20: warn.append(f"last minute {100 - fl_side * 100:.0f}% of Coinbase volume went against {sd}")
         if out.get("proj") and (out["proj"]["p_up"] if sd == "UP" else 1 - out["proj"]["p_up"]) < 0.5: warn.append(f"🎯 projection now leans {other}")
         out["consistency"] = dict(side=sd, p_side=p_side, k_side=k_side, flow_side=fl_side, warn=warn)
-    terminal(c, out, now)
+    terminal(c, out, now); stage_step(c, out, now)
     return out
 
 
@@ -1118,6 +1121,7 @@ def apply_settings(j):
     ENG_INFO.clear(); ENG_INFO.update(j)
     cm = (j.get("crypto") or {}).get("call_mkts")
     if cm: CALL_MKTS = tuple(cm)
+    STG.settings(j)
     lc = (j.get("crypto") or {}).get("lvl_cal")
     if lc: LVL_CAL.update(lc)
 
@@ -1132,12 +1136,13 @@ def learn_loop():
                 try:
                     LEARN.grade(c, [dict(r, tk=r.get("tk")) for r in S[c].get("settled") or []])
                     LEARN.lv_grade(c, candles_of(c, 40), now)
+                    STG.grade(c, S[c].get("settled") or [])
                 except Exception as e: print(f"  learn {c}: {e}", flush=True)
             if now - last_r > 300:
                 last_r = now
                 for t in LEARN.review(ENG_CALLS, now): print("  🧠 " + t, flush=True)
                 LEARN.lv_refit(dict(LVL_CAL)); EP["crypto"]["off_gates"] = tuple(LEARN.off)
-            LEARN.save()
+            LEARN.save(); STG.save()
         except Exception as e: print(f"  learn loop: {e}", flush=True)
         time.sleep(60)
 SUNSET_WHY = ("Calls off on this market: in the per-coin test the Dell's LAG rule didn't hold up here (HYPE +2%/$ with a losing older half, "
@@ -1205,6 +1210,37 @@ def run_engine(c, out, now, comm, age):
     ENG_OUT[key] = (now, o)
     for k in [k for k in ENG_ST if k[1] < now - 3600]: ENG_ST.pop(k, None); ENG_OUT.pop(k, None)
     return o
+
+
+WHALE_SPOT = {"BTC": 300000, "ETH": 500000, "SOL": 100000, "BNB": 50000, "XRP": 50000, "DOGE": 25000, "HYPE": 100000, "ZEC": 125000, "NEAR": 20000,
+              **{c: HL_BIG[c] * 5 for c in COMMS}}   # one order (fills within 1 s): sized from live Coinbase trades 2026-12-16 to ~1-2 alerts/h per coin
+WHALE_K = 2000.0                                                         # Kalshi whale alert size (merged orders, both groups)
+
+
+def stage_step(c, out, now):
+    """3-stage calls + 2-min feed + whale alerts for this market (runs for every market every few seconds)."""
+    try:
+        g = GROUP[c]
+        tr = [x for x in list(S[c]["trades"])[-6000:] if now - x[0] <= 300]
+        STG.whale_scan(c, g, out, now, WHALE_SPOT[c], WHALE_K, fnum, tr)
+        out["stages"] = STG.step(c, g, out, now, list(S[c]["kh"]), dict(minute=out.get("minute"), fnum=fnum))
+    except Exception as e:
+        out["stages"] = None; S[c]["err"] = f"stages: {type(e).__name__}: {str(e)[:80]}"
+
+
+def state_locked(c):
+    lk = SLOCK.setdefault(c, threading.Lock())
+    with lk: return state(c)
+
+
+def sweep():
+    """Every market, every few seconds, even when no page shows it: calls, stages, feed and whale alerts never wait for a viewer."""
+    while True:
+        t0 = time.time()
+        for c in MARKETS:
+            try: state_locked(c)
+            except Exception as e: S[c]["err"] = f"sweep: {type(e).__name__}: {str(e)[:60]}"
+        time.sleep(max(1.0, 6 - (time.time() - t0)))
 
 
 def terminal(c, out, now):
@@ -1341,7 +1377,7 @@ def fnum(v, ref=None):
 def usd_s(v): return f"${v / 1e6:.2f}M" if v >= 1e6 else f"${v / 1e3:.1f}K" if v >= 1e3 else f"${v:.0f}"
 
 
-BRIEF_LAB = {"🧭": "CALL", "🧪": "TESTED", "📍": "PRICE", "🛢": "FUTURES", "🪙": "FUTURES", "🟡": "PAXG", "🎯": "PROJECTED",
+BRIEF_LAB = {"🧭": "LAG BUY", "🧪": "TESTED", "📍": "PRICE", "🛢": "FUTURES", "🪙": "FUTURES", "🟡": "PAXG", "🎯": "PROJECTED",
              "📊": "BACKTEST", "📈": "MOVES", "📦": "LEVELS", "💸": "PRESSURE", "🕘": "LAST 10", "🤖": "OLD BOT", "🧠": "MODEL", "📺": "TRADINGVIEW", "📐": "BREAK FORECAST", "🎓": "LEARNING", "⏳": "NEXT", "🕯": "CANDLES"}
 
 
@@ -1532,9 +1568,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path in ("/", "/index.html"): return self.send(open(os.path.join(HERE, "index.html"), "rb").read(), "text/html; charset=utf-8")
             if u.path == "/api/state":
-                c = self.coin(q); FOCUS[c] = time.time(); st = state(c); now = time.time()
+                c = self.coin(q); FOCUS[c] = time.time(); st = state_locked(c); now = time.time()
                 g = GROUP[c]; st["tabs"] = [summary(k, now) for k in (COINS if g == "crypto" else COMMS)]
-                for x in st["tabs"]: x.pop("kbook", None)
+                for x in st["tabs"]: x.pop("kbook", None); x["stg"] = STG.tab(x["coin"], x.get("tk"))
+                st["whales"] = STG.recent_whales(now); st["alert_topic_on"] = bool(STG.alert_topic)
+                st["whale_sizes"] = dict(kalshi=WHALE_K, spot=WHALE_SPOT[c])
                 st.update(group=g, feed=[x for x in BOT["feed"] if x.get("group") == g][:15], bot_ok=BOT["ok"], bot_on=topic_on(c), bot_err=BOT["err"], now=now,
                           lag_min=LAG_MIN, lag_note=LAG_NOTE, version=VERSION, call_mkts=list(CALL_MKTS), update=LEARN.update_available(VERSION), groups={k: dict(on=k in BOT["topics"]) for k in TOPIC_FILE})
                 return self.send(json.dumps(st, default=float))
@@ -1551,6 +1589,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/topic":
                 n = int(self.headers.get("Content-Length") or 0); body = json.loads(self.rfile.read(n) or b"{}")
                 g = body.get("group") or "crypto"; set_topic(body.get("topic"), g); return self.send(json.dumps(dict(ok=True, on=g in BOT["topics"])))
+            if u.path == "/api/alert_topic":
+                n = int(self.headers.get("Content-Length") or 0); body = json.loads(self.rfile.read(n) or b"{}")
+                STG.set_topic(body.get("topic")); return self.send(json.dumps(dict(ok=True, on=bool(STG.alert_topic))))
             return self.send("not found", "text/plain", 404)
         except Exception as e: return self.send(json.dumps(dict(ok=False, error=str(e))), code=400)
 
@@ -1573,6 +1614,7 @@ def start():
             time.sleep(15)
     threading.Thread(target=tv_run, daemon=True).start()
     apply_settings(dict(ENG_INFO)); threading.Thread(target=learn_loop, daemon=True).start()
+    threading.Thread(target=sweep, daemon=True).start()
     env = [x.strip() for x in os.getenv("NTFY_TOPICS", "").split(",")]
     for i, g in enumerate(("crypto", "commodity")):
         t = env[i] if i < len(env) and env[i] else (open(TOPIC_FILE[g]).read().strip() if os.path.exists(TOPIC_FILE[g]) else "")

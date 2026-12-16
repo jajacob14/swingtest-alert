@@ -51,13 +51,13 @@
    "flip": null,
    "perday": 62,
    "ask": null,
-   "halves": "older +10.2% (223 calls) \u00b7 newer +23.0% (151 calls)",
+   "halves": "older +10.2% (223 calls) · newer +23.0% (151 calls)",
    "strong": {
     "calls": 152,
     "right": 0.678,
     "per": 0.232,
     "perday": 25,
-    "halves": "older +14.4% \u00b7 newer +41.8%"
+    "halves": "older +14.4% · newer +41.8%"
    },
    "tv": {
     "right9": 0.701,
@@ -69,14 +69,14 @@
    }
   },
   "at": "2026-12-14",
-  "note": "research_laggrid.py crypto9 (pred_log, bot model % vs the ask at each sheet, first per window): DOWN, \u22655\u00a2 under the model, 4-8 min left, ask 40-70\u00a2 \u2192 62 calls/day, 66.6% right, +15.4%/$ (older +10.2%, newer +23.0%). STRONG tier = \u226510\u00a2 (the old rule): 25/day, 67.8%, +23.2%/$. crypto channel: 30/day, 66.3%, +14.1%/$ (older +5.9%, newer +26.9%). UP-side lags lost in the older half: off. Only 6 days: re-check weekly.",
-  "book_test": "research_obook.py (Binance futures depth every 30 s, Sep 27-Dec 14, 9 coins, 398k Kalshi minutes): the order book did not forecast the close better than Kalshi's price (unseen-half log-loss 0.4069 price alone vs 0.4081 with book). The one rule that looked good (book model \u22653\u00a2 over the ask, 80-96\u00a2, 4-8 min: 89% right, +4.3%/$) failed the reverse split (50 calls) and the 5-coin channel (2,277 calls, 85.5% right, -0.9%/$). BOOK branch is coded but OFF.",
+  "note": "research_laggrid.py crypto9 (pred_log, bot model % vs the ask at each sheet, first per window): DOWN, ≥5¢ under the model, 4-8 min left, ask 40-70¢ → 62 calls/day, 66.6% right, +15.4%/$ (older +10.2%, newer +23.0%). STRONG tier = ≥10¢ (the old rule): 25/day, 67.8%, +23.2%/$. crypto channel: 30/day, 66.3%, +14.1%/$ (older +5.9%, newer +26.9%). UP-side lags lost in the older half: off. Only 6 days: re-check weekly.",
+  "book_test": "research_obook.py (Binance futures depth every 30 s, Sep 27-Dec 14, 9 coins, 398k Kalshi minutes): the order book did not forecast the close better than Kalshi's price (unseen-half log-loss 0.4069 price alone vs 0.4081 with book). The one rule that looked good (book model ≥3¢ over the ask, 80-96¢, 4-8 min: 89% right, +4.3%/$) failed the reverse split (50 calls) and the 5-coin channel (2,277 calls, 85.5% right, -0.9%/$). BOOK branch is coded but OFF.",
   "gap_test": {
    "when": "2026-12-15",
    "script": "research_fvg.py",
-   "result": "LAG DOWN calls (\u22655\u00a2, 4-8 min, 40-70\u00a2) with price inside an unfilled 5-min bearish gap: crypto9 30 calls 43% right -24%/$, crypto 15 calls 33% -41%/$; all others ~+17%/$. Provisional: 6 days, overlapping coins. Other patterns (gaps, wick closes, candle runs, EMA) did not beat Kalshi's price on 79-100 days and are shown as info only."
+   "result": "LAG DOWN calls (≥5¢, 4-8 min, 40-70¢) with price inside an unfilled 5-min bearish gap: crypto9 30 calls 43% right -24%/$, crypto 15 calls 33% -41%/$; all others ~+17%/$. Provisional: 6 days, overlapping coins. Other patterns (gaps, wick closes, candle runs, EMA) did not beat Kalshi's price on 79-100 days and are shown as info only."
   },
-  "tv_test": "research_tv.py (2026-12-16; TradingView's rating rebuilt from Binance candles, corr 0.93 with TradingView live; LAG calls 12-09 \u2192 12-14): TradingView 1m STRONG BUY \u2192 LAG DOWN won 41.7% (48, \u221224%/$; older \u221244%, newer \u22126%) on the 9-coin model and 47.8% (23, \u221214%; \u221223% / \u22125%) on the 5-coin model, so no call. 1m STRONG SELL won 82.7% (52, +43%/$) and 100% (24, +68%/$), 1m oscillators SELL 86% (66, +50%) and 94% (32, +62%), both halves \u2192 shown as \ud83d\udcfa confirmed. After the skip: ~70% right, ~+20%/$ (was 66.5%, +15.4%). 8 days only; re-check weekly.",
+  "tv_test": "research_tv.py (2026-12-16; TradingView's rating rebuilt from Binance candles, corr 0.93 with TradingView live; LAG calls 12-09 → 12-14): TradingView 1m STRONG BUY → LAG DOWN won 41.7% (48, −24%/$; older −44%, newer −6%) on the 9-coin model and 47.8% (23, −14%; −23% / −5%) on the 5-coin model, so no call. 1m STRONG SELL won 82.7% (52, +43%/$) and 100% (24, +68%/$), 1m oscillators SELL 86% (66, +50%) and 94% (32, +62%), both halves → shown as 📺 confirmed. After the skip: ~70% right, ~+20%/$ (was 66.5%, +15.4%). 8 days only; re-check weekly.",
   "call_mkts": [
    "BTC",
    "ETH",
@@ -96,7 +96,7 @@
     "b": 0.57
    }
   },
-  "lvl_test": "research_levels.py (2026-12-16; levels = 1m/5m swings + boxes, the dashboard's code; LAG calls 12-09 \u2192 12-15): price above the target with support in between \u2192 DOWN won 45.7% (46, \u221219%/$) on the 9-coin model and 44.4% (18, \u221222%/$) on the 5-coin model (mostly newer days) \u2192 no call (the Dell grades the calls this skips and turns the gate off if they would have won). Clear path down: 74.3% (35, +47%) / 57.9% (19, +21%), both halves. Resistance overhead < 25% break chance: 72.9% (59, +25%) / 69.0% (29, +17%), both halves \u2192 \ud83d\udcd0 confirm. Break forecast: raw random-walk chance overstates 1-min-close breaks (said 70%, 49% happened); corrected p' = \u03c3(\u22120.69 + 0.57\u00b7logit p), Brier 0.246 \u2192 0.209 (133k level-minutes)."
+  "lvl_test": "research_levels.py (2026-12-16; levels = 1m/5m swings + boxes, the dashboard's code; LAG calls 12-09 → 12-15): price above the target with support in between → DOWN won 45.7% (46, −19%/$) on the 9-coin model and 44.4% (18, −22%/$) on the 5-coin model (mostly newer days) → no call (the Dell grades the calls this skips and turns the gate off if they would have won). Clear path down: 74.3% (35, +47%) / 57.9% (19, +21%), both halves. Resistance overhead < 25% break chance: 72.9% (59, +25%) / 69.0% (29, +17%), both halves → 📐 confirm. Break forecast: raw random-walk chance overstates 1-min-close breaks (said 70%, 49% happened); corrected p' = σ(−0.69 + 0.57·logit p), Brier 0.246 → 0.209 (133k level-minutes)."
  },
  "commodity": {
   "params": {
@@ -139,5 +139,172 @@
    "lag_cap": 0.7
   },
   "note": "crypto LAG rule; not backtested on commodities"
+ },
+ "stages": {
+  "coef": {
+   "crypto": {
+    "OPENING": {
+     "names": [
+      "lmid",
+      "z",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.0485,
+      0.9136,
+      0.0631,
+      0.236,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "CHECKIN": {
+     "names": [
+      "lmid",
+      "z",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.052,
+      0.9047,
+      0.1517,
+      0.0465,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "FINAL": {
+     "names": [
+      "lmid",
+      "z",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.0228,
+      0.9623,
+      0.045,
+      0.0776,
+      0.0095,
+      0.0,
+      0.0
+     ]
+    }
+   },
+   "commodity": {
+    "OPENING": {
+     "names": [
+      "lmid",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.0309,
+      1.0471,
+      -0.1881,
+      0.0,
+      -0.086,
+      -0.012
+     ]
+    },
+    "CHECKIN": {
+     "names": [
+      "lmid",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.0288,
+      1.0644,
+      0.0375,
+      0.0,
+      -0.0684,
+      -0.0163
+     ]
+    },
+    "FINAL": {
+     "names": [
+      "lmid",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.0004,
+      1.0796,
+      -0.1449,
+      -0.0446,
+      -0.0018,
+      -0.0319
+     ]
+    }
+   }
+  },
+  "tested": {
+   "crypto": {
+    "days": 80,
+    "OPENING": {
+     "right": 0.641,
+     "c80": {
+      "right": 0.852,
+      "cov": 0.06
+     }
+    },
+    "CHECKIN": {
+     "right": 0.706,
+     "c80": {
+      "right": 0.885,
+      "cov": 0.26
+     }
+    },
+    "FINAL": {
+     "right": 0.814,
+     "c80": {
+      "right": 0.924,
+      "cov": 0.6
+     }
+    }
+   },
+   "commodity": {
+    "days": 101,
+    "OPENING": {
+     "right": 0.643,
+     "c80": {
+      "right": 0.858,
+      "cov": 0.09
+     }
+    },
+    "CHECKIN": {
+     "right": 0.711,
+     "c80": {
+      "right": 0.875,
+      "cov": 0.32
+     }
+    },
+    "FINAL": {
+     "right": 0.814,
+     "c80": {
+      "right": 0.915,
+      "cov": 0.62
+     }
+    }
+   }
+  },
+  "note": "research_stages.py 2026-12-16: blend of Kalshi's price + spot vs target + Kalshi momentum/flow, fit older half, judged newer half; matches Kalshi's own accuracy (no edge); buying any stage's side at the ask lost 1-4%/$ after fees. Commodity whales: following them lost 3-6%/$."
  }
 }

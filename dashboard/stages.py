@@ -1,0 +1,217 @@
+"""Dell staged calls, the 2-minute live feed and whale alerts (every market, crypto + commodities).
+
+Each 15-min window gets three readings, each recorded once and never edited afterwards:
+  OPENING  at minute 2  (13 min left): the early call, with its confidence
+  CHECK-IN at 10 min left           : AFFIRMS or CHANGES the opening
+  FINAL    at 5 min left            : 🔒 locked to the close
+The forecast is a logistic blend fitted in research_stages.py (Kalshi's price + spot vs target + Kalshi momentum and flow +
+whale flow), per stage and per market group; until those numbers arrive it is Kalshi's price alone. Every reading is graded
+at the close and kept in stage_calls.json, so the page shows the Dell's own record per stage and confidence band.
+The feed adds a line every 2 minutes (and on each stage / whale); whales over the alert size go to a global alert list."""
+import json, math, os, re, threading, time
+from collections import deque
+
+import requests
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PATH = os.path.join(HERE, "stage_calls.json")
+STAGES = (("OPENING", 13.0, 11.5), ("CHECKIN", 10.0, 8.5), ("FINAL", 5.0, 3.5))    # (name, take at tl <=, too late below)
+LABEL = {"OPENING": "OPENING", "CHECKIN": "CHECK-IN", "FINAL": "FINAL"}
+FEED_EVERY = 2.0                                                                  # minutes
+fee = lambda a: math.ceil(round(7 * min(max(a, .01), .99) * (1 - min(max(a, .01), .99)), 6)) / 100
+lgt = lambda p: math.log(min(max(p, 1e-3), 1 - 1e-3) / (1 - min(max(p, 1e-3), 1 - 1e-3)))
+
+
+def band(conf):
+    return "HIGH" if conf >= 0.80 else "MEDIUM" if conf >= 0.65 else "LEAN"
+
+
+class Stages:
+    def __init__(self):
+        self.lk = threading.Lock(); self.rows = []; self.coef = {}; self.tested = {}
+        self.feed = {}; self.whales = deque(maxlen=300); self.wseen = set(); self.cur = {}
+        self.alert_topic = ""; self.push_t = {}; self.push_day = [None, 0]
+        try:
+            j = json.load(open(PATH)); self.rows = j.get("rows", [])[-6000:]; self.alert_topic = j.get("alert_topic", "")
+        except Exception: pass
+        self.saved = time.time()
+
+    def save(self, force=False):
+        if not force and time.time() - self.saved < 30: return
+        self.saved = time.time()
+        try:
+            tmp = PATH + ".tmp"; json.dump(dict(rows=self.rows[-6000:], alert_topic=self.alert_topic), open(tmp, "w")); os.replace(tmp, PATH)
+        except Exception as e: print(f"  stages save: {e}", flush=True)
+
+    def settings(self, j):
+        st = (j or {}).get("stages") or {}
+        if st.get("coef"): self.coef = st["coef"]
+        if st.get("tested"): self.tested = st["tested"]
+
+    # ---------- forecast ----------
+    def forecast(self, g, stage, x):
+        """x: lmid, z, dmid1, dmid5, ofi3, whale (missing → 0). Returns P(UP)."""
+        cf = (self.coef.get(g) or {}).get(stage)
+        if not cf: return 1 / (1 + math.exp(-x["lmid"]))
+        w = cf["w"]; v = w[0] + sum(wi * float(x.get(n) or 0.0) for wi, n in zip(w[1:], cf["names"]))
+        return 1 / (1 + math.exp(-max(min(v, 30), -30)))
+
+    # ---------- the per-market step (called for every market every few seconds) ----------
+    def step(self, c, g, out, now, kh, extra):
+        tk, tl, t1 = out.get("tk"), out.get("tl"), out.get("t1")
+        if not tk or tl is None or "kmid" not in out: return None
+        km = min(max(out["kmid"], 0.005), 0.995); kb = out.get("kbook") or {}
+        hist = [(t, mid) for t, tk_, mid in kh if tk_ == tk]
+        def ago(sec):
+            old = [mid for t, mid in hist if t <= now - sec]
+            return km - old[-1] if old else 0.0
+        kf = out.get("kflow") or {}; yu, nu = kf.get("yes_usd") or 0.0, kf.get("no_usd") or 0.0
+        wsum = sum((w["usd"] if w["side"] == "UP" else -w["usd"]) for w in (out.get("kwhales") or []) if w["t"] >= t1 - 900)
+        x = dict(lmid=lgt(km), z=max(min(out["z"], 6), -6) if out.get("z") is not None and g == "crypto" else 0.0,
+                 dmid1=ago(60), dmid5=ago(300), ofi3=(yu - nu) / (yu + nu + 1), whale=math.copysign(math.log1p(abs(wsum)), wsum) / 5 if wsum else 0.0)
+        cur_stage = "OPENING" if tl > 10 else "CHECKIN" if tl > 5 else "FINAL"
+        p = self.forecast(g, cur_stage, x); side = "UP" if p >= 0.5 else "DOWN"; conf = max(p, 1 - p)
+        ask = (kb.get("ya") if side == "UP" else (1 - kb["yb"]) if kb.get("yb") is not None else None)
+        key = (c, tk); mine = [r for r in self.rows[-400:] if r["c"] == c and r["tk"] == tk]
+        new = []
+        with self.lk:
+            for nm, at, late in STAGES:
+                if tl > at or any(r["stage"] == nm for r in mine): continue
+                if tl < late: continue                                             # the Dell wasn't running then: no back-dated reading
+                pp = self.forecast(g, nm, x); sd = "UP" if pp >= 0.5 else "DOWN"; cf = max(pp, 1 - pp)
+                a_ = kb.get("ya") if sd == "UP" else (1 - kb["yb"]) if kb.get("yb") is not None else None
+                prev = next((r for r in reversed(mine) if r["stage"] != nm), None)
+                verdict = None if not prev else ("AFFIRMS" if prev["side"] == sd else "CHANGES")
+                r = dict(c=c, g=g, tk=tk, t1=int(t1), stage=nm, t=int(now), tl=round(tl, 2), side=sd, p=round(pp, 4), band=band(cf),
+                         ask=round(a_, 2) if a_ is not None else None, kmid=round(km, 3), verdict=verdict, result=None,
+                         value=bool(a_ is not None and cf - a_ - fee(a_) >= 0.03))
+                self.rows.append(r); mine.append(r); new.append(r)
+        for r in new:
+            v = f" · {r['verdict']} {LABEL['OPENING' if r['stage'] == 'CHECKIN' else 'CHECKIN']}" if r["verdict"] else ""
+            self.add_feed(c, tk, now, f"{'🔒 ' if r['stage'] == 'FINAL' else ''}{LABEL[r['stage']]}: {'▲' if r['side'] == 'UP' else '▼'} {r['side']} {max(r['p'], 1 - r['p']) * 100:.0f}% ({r['band']}){v}"
+                                       + (f" · ask {r['ask'] * 100:.0f}¢" + (" · value" if r["value"] else "") if r["ask"] is not None else ""), "stage")
+        if new: self.save(force=True)
+        # ---- 2-minute feed line ----
+        minute = (now - (t1 - 900)) / 60; slot = int(minute // FEED_EVERY)
+        last = self.cur.get(key)
+        if slot >= 1 and (not last or last["slot"] != slot):
+            self.add_feed(c, tk, now, self.brief(out, extra, p, last), "tick")
+        self.cur[key] = dict(slot=slot if slot >= 1 else (last or {}).get("slot", 0), p=p)
+        for k in [k for k in self.cur if k[0] == c and k[1] != tk]: self.cur.pop(k, None)
+        return dict(p=p, side=side, conf=conf, band=band(conf), stage_now=cur_stage, ask=ask, x={k: round(v, 3) for k, v in x.items()},
+                    rows=[dict(r) for r in mine], feed=list(self.feed.get(key, []))[::-1][:5], record=self.record(c), tested=self.tested.get(g))
+
+    def brief(self, out, extra, p, last):
+        side = "UP" if p >= 0.5 else "DOWN"; parts = [f"min {int(extra.get('minute') or 0)}"]
+        if out.get("dist") is not None and out.get("px"):
+            d = out["dist"]; parts.append(f"{'▲' if d >= 0 else '▼'} {extra['fnum'](abs(d), out['px'])} {'above' if d >= 0 else 'below'} target" + (f" ({out['z']:+.1f}σ)" if out.get("z") is not None else ""))
+        dp = (p - last["p"]) * 100 if last else None
+        parts.append(f"Dell {side} {max(p, 1 - p) * 100:.0f}%" + (f" ({'+' if (dp if side == 'UP' else -dp) >= 0 else '−'}{abs(dp):.0f} pts)" if dp is not None and abs(dp) >= 1 else ""))
+        if out.get("kmid") is not None: parts.append(f"Kalshi UP {out['kmid'] * 100:.0f}¢")
+        rt = out.get("ret") or {}
+        tr = " ".join(f"{k[1:]}m{'▲' if (rt.get(k) or 0) > 0.3 else '▼' if (rt.get(k) or 0) < -0.3 else '·'}" for k in ("r1", "r5", "r15") if rt.get(k) is not None)
+        if tr: parts.append("trend " + tr)
+        tv = (out.get("tv") or {}).get("tf") or {}
+        if tv.get("5"): parts.append(f"TV 5m {tv['5'].get('lab', '')}")
+        lv = out.get("lvl") or {}
+        for nm, k in (("support", "S"), ("resistance", "R")):
+            L = lv.get(k)
+            if L and L.get("brk") is not None:
+                parts.append(f"{nm} {extra['fnum'](L['px'], out.get('px'))} {'BREAKS' if L['brk'] >= 0.5 else 'holds'} {max(L['brk'], 1 - L['brk']) * 100:.0f}%"); break
+        pj = out.get("proj")
+        if pj and pj.get("mid"): parts.append(f"projected {extra['fnum'](pj['mid'], out.get('px'))}")
+        fl = (out.get("flow5") or {}).get("share")
+        if fl is not None: parts.append(f"buyers {fl * 100:.0f}%")
+        return " · ".join(parts)
+
+    def add_feed(self, c, tk, now, txt, kind):
+        q = self.feed.setdefault((c, tk), deque(maxlen=5)); q.append(dict(t=int(now), txt=txt, kind=kind))
+        for k in [k for k in self.feed if k[0] == c and k[1] != tk]:
+            if len(self.feed) > 60: self.feed.pop(k, None)
+
+    # ---------- whales ----------
+    def whale_scan(self, c, g, out, now, spot_alert, k_alert, fnum, trades=None):
+        """Kalshi orders (merged within 5 s) >= k_alert and spot/perp orders (fills within 1 s) >= spot_alert → global alerts."""
+        tk = out.get("tk"); got = []
+        for w in out.get("kwhales") or []:
+            if w["usd"] < k_alert or now - w["t"] > 300: continue
+            got.append(dict(c=c, g=g, src="Kalshi", side=w["side"], usd=w["usd"], px=w.get("px"), t=w["t"],
+                            txt=f"🐋 {c}: ${w['usd']:,.0f} Kalshi whale bought {w['side']} at {w['px'] * 100:.0f}¢" + (f" ({w['n']} fills)" if w.get("n", 1) > 1 else "")))
+        merged, cur = [], None                                      # one order ≈ fills on one side within 1 s (not chained)
+        for t, px, q, sd in sorted(trades or [], key=lambda x: x[0]):
+            if now - t > 300: continue
+            side = "BUY" if sd > 0 else "SELL"
+            if cur and cur["side"] == side and t - cur["t"] <= 1.0: cur["usd"] += px * q; cur["n"] += 1; cur["px"] = px; continue
+            if cur: merged.append(cur)
+            cur = dict(t=t, side=side, usd=px * q, n=1, px=px)
+        if cur: merged.append(cur)
+        for b in merged:
+            if b["usd"] < spot_alert or now - b["t"] > 300: continue
+            venue = "Hyperliquid" if g == "commodity" else "Coinbase"
+            got.append(dict(c=c, g=g, src=venue, side=b["side"], usd=b["usd"], px=b["px"], t=b["t"],
+                            txt=f"🐋 {c}: ${b['usd']:,.0f} {venue} whale {'BUY' if b['side'] == 'BUY' else 'SELL'} at {fnum(b['px'], b['px'])}" + (f" ({b['n']} fills)" if b["n"] > 1 else "")))
+        for w in got:
+            wid = f"{w['c']}|{w['src']}|{w['side']}|{int(w['t'])}"
+            if wid in self.wseen: continue
+            self.wseen.add(wid); w["id"] = wid; self.whales.append(w)
+            if tk: self.add_feed(c, tk, now, w["txt"], "whale")
+            self.push(w)
+        if len(self.wseen) > 5000: self.wseen = {w["id"] for w in self.whales}
+
+    def recent_whales(self, now, sec=900):
+        return [w for w in list(self.whales)[::-1] if now - w["t"] <= sec][:20]
+
+    # ---------- optional phone push of whale alerts (the Dell's own ntfy topic) ----------
+    def set_topic(self, t):
+        t = (t or "").strip()
+        if t and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", t): raise ValueError("topic: letters, digits, - and _ only")
+        self.alert_topic = t; self.save(force=True)
+
+    def push(self, w):
+        if not self.alert_topic: return
+        now = time.time(); day = time.strftime("%Y-%m-%d")
+        if self.push_day[0] != day: self.push_day = [day, 0]
+        if self.push_day[1] >= 150 or now - self.push_t.get(w["c"], 0) < 120: return
+        self.push_t[w["c"]] = now; self.push_day[1] += 1
+        def go():
+            try: requests.post(f"https://ntfy.sh/{self.alert_topic}", data=w["txt"].encode(), headers={"Title": f"Dell whale alert: {w['c']}", "Priority": "high", "Tags": "whale"}, timeout=8)
+            except Exception as e: print(f"  alert push: {e}", flush=True)
+        threading.Thread(target=go, daemon=True).start()
+
+    # ---------- grading ----------
+    def grade(self, c, settled):
+        by = {r["tk"]: r for r in settled if r.get("tk")}; ch = False
+        for r in self.rows:
+            if r["c"] != c or r.get("result"): continue
+            s = by.get(r["tk"])
+            if s: r["result"] = "WIN" if s["up"] == (r["side"] == "UP") else "LOSS"; ch = True
+        if ch: self.save()
+
+    def record(self, c=None, days=14):
+        cut = time.time() - days * 86400; R = [r for r in self.rows if r.get("result") and r["t"] >= cut and (c is None or r["c"] == c)]
+        out = {}
+        for nm, _, _ in STAGES:
+            X = [r for r in R if r["stage"] == nm]
+            if not X: continue
+            d = dict(n=len(X), w=sum(r["result"] == "WIN" for r in X))
+            for b in ("HIGH", "MEDIUM", "LEAN"):
+                Y = [r for r in X if r["band"] == b]
+                if Y: d[b] = dict(n=len(Y), w=sum(r["result"] == "WIN" for r in Y))
+            if nm != "OPENING":
+                for v in ("AFFIRMS", "CHANGES"):
+                    Y = [r for r in X if r.get("verdict") == v]
+                    if Y: d[v] = dict(n=len(Y), w=sum(r["result"] == "WIN" for r in Y))
+            out[nm] = d
+        return out
+
+
+def _tab(self, c, tk):
+    """Tab badge: the latest recorded stage of this window (or the live lean before the opening)."""
+    if not tk: return None
+    mine = [r for r in self.rows[-600:] if r["c"] == c and r["tk"] == tk]
+    if mine:
+        r = mine[-1]; return dict(stage=LABEL[r["stage"]], side=r["side"], conf=max(r["p"], 1 - r["p"]), band=r["band"], final=r["stage"] == "FINAL", verdict=r.get("verdict"))
+    return None
+
+
+Stages.tab = _tab
