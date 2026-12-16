@@ -3,3 +3,4 @@ __pycache__/
 dashboard/ntfy_topic.txt
 dashboard/ntfy_topic_commodity.txt
 dashboard/engine_calls.json
+dashboard/learn.json

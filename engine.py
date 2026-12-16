@@ -44,9 +44,10 @@ def book_side(x, side):
     return None if pb is None else (pb if side == "UP" else 1 - pb)
 
 
-def load(group="crypto"):
+def load(group="crypto", j=None):
+    """Settings for a market group from engine.json (or from an already-loaded copy j, e.g. fetched from GitHub)."""
     p = dict(DEFAULT)
-    try: p.update((json.load(open(os.path.join(HERE, "engine.json"))).get(group) or {}).get("params") or {})
+    try: p.update(((j if j is not None else json.load(open(os.path.join(HERE, "engine.json")))).get(group) or {}).get("params") or {})
     except Exception: pass
     p["win"] = tuple(p["win"]); p["lag_win"] = tuple(p["lag_win"]); p["branches"] = tuple(p["branches"]); p["lag_sides"] = tuple(p["lag_sides"])
     p["book_win"] = tuple(p.get("book_win") or (4, 8))
@@ -109,12 +110,23 @@ def lag_gates(x, side, p, G):
             + (f" · spread {(ya - yb) * 100:.0f}¢" if ya is not None and yb is not None else ""))]
     out += [(n, "bad" if n == "DATA FRESHNESS" and st_ == "bad" else ("warn" if st_ == "bad" else st_), t + (" · info only for LAG" if st_ == "bad" and n != "DATA FRESHNESS" else ""))
             for n, st_, t in G if n != "EXECUTION"]
-    if p.get("gap_gate") and side == "DOWN" and "LAG" in p["branches"]:     # backtested: LAG DOWN inside a 5-min bearish gap lost
+    off = set(p.get("off_gates") or ())                                       # gates the Dell's own record turned off (learn.py)
+    if x.get("coin_pause"): out.append(("COIN RECORD", "bad", x["coin_pause"]))
+    if p.get("lvl_gate") and side == "DOWN" and "LAG" in p["branches"]:     # backtested: DOWN with support in the way lost
+        lv = x.get("lvl") or {}
+        if "SUPPORT IN WAY" in off: out.append(("SUPPORT IN WAY", "idle", "turned off: the calls it skipped kept winning (learn.py)"))
+        elif lv.get("above") is None: out.append(("SUPPORT IN WAY", "idle", "no levels / target yet"))
+        elif lv["above"] and lv.get("s_way"):
+            sp = (lv.get("S") or {}).get("px"); pb = (lv.get("S") or {}).get("brk")
+            out.append(("SUPPORT IN WAY", "bad", f"price is above the target with support at {sp:,.6g} in between" + (f" ({pb * 100:.0f}% chance it breaks)" if pb is not None else "")
+                        + ": DOWN calls here won 44-46% in testing, so no call"))
+        else: out.append(("SUPPORT IN WAY", "ok", "clear path down to the target" if lv["above"] else "price already below the target"))
+    if p.get("gap_gate") and side == "DOWN" and "LAG" in p["branches"] and "5M BEAR GAP" not in off:     # backtested: LAG DOWN inside a 5-min bearish gap lost
         g5 = x.get("infvg5")
         out.append(("5M BEAR GAP", "idle" if g5 is None else "bad" if g5 == -1 else "ok",
                     "no 5-min candles yet" if g5 is None else "price is inside an unfilled 5-min bearish gap: LAG DOWN calls here won 43% (30) / 33% (15) in testing, so no call"
                     if g5 == -1 else "not inside a 5-min bearish gap"))
-    if p.get("tv_gate") and side == "DOWN" and "LAG" in p["branches"]:      # backtested: LAG DOWN vs TradingView 1-min STRONG BUY lost
+    if p.get("tv_gate") and side == "DOWN" and "LAG" in p["branches"] and "TV 1M" not in off:      # backtested: LAG DOWN vs TradingView 1-min STRONG BUY lost
         t1 = x.get("tv1")
         out.append(("TV 1M", "idle" if t1 is None else "bad" if t1 >= 0.5 else "ok",
                     "no TradingView rating yet" if t1 is None else f"TradingView 1m STRONG BUY ({t1:+.2f}): LAG DOWN calls here won 42% (48) / 48% (23) in testing, so no call"
@@ -129,6 +141,16 @@ def tv_confirms(x):
     a, o = x.get("tv1"), x.get("tv1o")
     if a is not None and a <= -0.5: return f"STRONG SELL {a:+.2f}"
     if o is not None and o <= -0.1: return f"oscillators SELL {o:+.2f}"
+    return ""
+
+
+def lvl_confirms(x):
+    """Level picture backs a DOWN call: price above the target with no support before it (won 58-74%), or the resistance
+    overhead is unlikely to break (< 25%: won 69-73%)."""
+    lv = x.get("lvl") or {}
+    if lv.get("above") and not lv.get("s_way"): return "clear path down: no support between price and the target"
+    r = lv.get("R") or {}
+    if r.get("brk") is not None and r["brk"] < 0.25: return f"resistance {r['px']:,.6g} overhead likely to hold ({r['brk'] * 100:.0f}% break chance)"
     return ""
 
 
@@ -223,6 +245,8 @@ def step(x, p, st):
                f"({gap * 100:.0f}¢ cheap) · Kalshi hasn't caught up")
         if p.get("tv_gate") and side == "DOWN" and tv_confirms(x):                # TradingView 1m STRONG SELL / oscillators SELL: tested 83-100% right
             st["call"]["tvc"] = True; why += " · 📺 TradingView 1m confirms (" + tv_confirms(x) + ")"
+        if p.get("lvl_gate") and side == "DOWN" and lvl_confirms(x):              # clear path down / resistance holding: tested 58-74% right
+            st["call"]["lvc"] = lvl_confirms(x); why += " · 📐 " + lvl_confirms(x)
     else:
         why = f"{b}: {side} {S['k'] * 100:.0f}¢ on Kalshi, fair {S['fair'] * 100:.0f}%, {S['z']:+.1f}σ past the target"
     out.update(word=side, side=side, branch=b, why=why, new=True, called=st["call"])

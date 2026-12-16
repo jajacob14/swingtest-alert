@@ -21,9 +21,11 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-16.4 · TradingView chart + ratings · TV 1m STRONG BUY skips LAG DOWN, STRONG SELL confirms · Dell computes its own model % (all crypto) · calls on BTC ETH SOL XRP DOGE BNB ZEC · HYPE NEAR commodities data only · live trade streams for every market (Coinbase all coins, Hyperliquid commodities) · per-minute buy/sell bars on the chart · 5-min bearish gap gate · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-16.5 · 📐 break forecast notes + support gate · compact briefing · Dell learns from its own calls"
 import engine as EN
-import dellmodel as DM                                           # the Dell's own model % (the bots' exact model code, run here)
+import dellmodel as DM
+import learn as LN                                               # the Dell learning from its own results (learn.json)
+LEARN = LN.Learn()                                           # the Dell's own model % (the bots' exact model code, run here)
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
 EP = {"crypto": EN.load("crypto"), "commodity": EN.load("commodity")}
@@ -428,7 +430,7 @@ def cb_candles(c):
         sn = T.boxes(d, "1m", n_sw=10, snaps=[now]).get(now) or {}
         s5 = T.boxes(T.resample(d, 300), "5m", n_sw=4, snaps=[now]).get(now) or {}
         s["boxes"] = dict(boxes=(sn.get("boxes") or []) + (s5.get("boxes") or []), sweep=sn.get("sweep") or s5.get("sweep") or 0,
-                          swl=sn.get("swl"), swh=sn.get("swh"), snap=sn)
+                          swl=sn.get("swl"), swh=sn.get("swh"), swl2=s5.get("swl"), swh2=s5.get("swh"), snap=sn)
 
 
 # ---------------- Kraken (second exchange: price and who's buying) ----------------
@@ -531,7 +533,7 @@ def yf_bars(c):
         d5m = T.resample(dd.tail(2000), 300)
         sn = T.boxes(d5m, "5m", n_sw=6, snaps=[now]).get(now) or {}; s15 = T.boxes(T.resample(dd.tail(4000), 900), "15m", n_sw=3, snaps=[now]).get(now) or {}
         s["boxes"] = dict(boxes=(sn.get("boxes") or []) + (s15.get("boxes") or []), sweep=sn.get("sweep") or s15.get("sweep") or 0,
-                          swl=sn.get("swl"), swh=sn.get("swh"), snap=sn)
+                          swl=sn.get("swl"), swh=sn.get("swh"), swl2=s15.get("swl"), swh2=s15.get("swh"), snap=sn)
 
 
 # ---------------- TradingView: technical ratings (public scanner, same numbers as its Technical Analysis widget) ----------------
@@ -882,6 +884,43 @@ def vbars(c, now):
 def m_ok(out, t): return out.get("t0") is not None and t >= out["t0"] - 5
 
 
+LVL_CAL = {"touch": dict(a=-0.09, b=0.90), "brk": dict(a=-0.69, b=0.57)}   # research_levels.py (133k level-minutes, both crypto models)
+
+
+def lvl_cal(p, kind):
+    """Raw random-walk chance -> corrected chance (research fit, then the Dell's own record once it has enough: learn.py)."""
+    k = (LEARN.cal.get(kind) if LEARN else None) or LVL_CAL[kind]; p = min(max(p, 1e-4), 1 - 1e-4)
+    return 1 / (1 + math.exp(-(k["a"] + k["b"] * math.log(p / (1 - p)))))
+
+
+def level_read(c, out, now):
+    """📐 Nearest support below / resistance above (1m + 5m swings and boxes; 5m + 15m for commodities), the chance price
+    touches / BREAKS each before the close, and where they sit against the target (backtested: research_levels.py)."""
+    lv = out.get("levels") or {}; px = out.get("px") or out.get("px_est"); K = out.get("strike"); tl = out.get("tl")
+    if not lv or not px or not tl or tl <= 0: return None
+    sup, res = [], []
+    for k in ("swl", "swh", "swl2", "swh2"):
+        v = lv.get(k)
+        if v: (sup if v < px else res).append(v)
+    for b in lv.get("boxes") or []:
+        if b["hi"] < px: sup.append(b["hi"])
+        elif b["lo"] > px: res.append(b["lo"])
+    cs = candles_of(c, 62); cl = np.array([x["close"] for x in cs], float) if cs else np.array([])
+    if len(cl) < 31: return None
+    sg = float(np.std(np.diff(np.log(cl[-61:])), ddof=1)) or 1e-6; sT = sg * math.sqrt(max(tl, 0.5))
+    def fc(L):
+        if L is None: return None
+        raw = min(1.0, 2 * (1 - NormalDist().cdf(abs(math.log(L / px)) / sT)))
+        return dict(px=L, d=abs(math.log(L / px)) / sT, raw=raw, touch=lvl_cal(raw, "touch"), brk=lvl_cal(raw, "brk"))
+    S_, R_ = (max(sup) if sup else None), (min(res) if res else None)
+    o = dict(S=fc(S_), R=fc(R_), sT=sT, sg=sg, px=px, K=K, tl=tl)
+    if K:
+        o["above"] = px > K
+        o["s_way"] = bool(o["above"] and S_ is not None and S_ > K)          # support between the target and price (DOWN must break it)
+        o["r_way"] = bool((not o["above"]) and R_ is not None and R_ < K)    # resistance between price and the target (UP must break it)
+    return o
+
+
 def model_of(c, out, now):
     """Model % for this window: the Dell's own reading (every minute, all crypto coins) first, else the phone bot's push."""
     if out.get("t1"):
@@ -941,6 +980,7 @@ def state_comm(c, s, out, now, m):
     bx = s["boxes"] or {}; ref = out.get("px") or out.get("px_est")
     if bx and ref:
         out["levels"] = dict(swl=bx["swl"] - b if bx.get("swl") else None, swh=bx["swh"] - b if bx.get("swh") else None, sweep=bx.get("sweep"),
+                             swl2=bx["swl2"] - b if bx.get("swl2") else None, swh2=bx["swh2"] - b if bx.get("swh2") else None,
                              boxes=[dict(kind=x[0], dir=x[1], lo=x[2] - b, hi=x[3] - b, tf=x[4]) for x in (bx.get("boxes") or []) if abs((x[2] + x[3]) / 2 - b - ref) / ref < 0.01][-10:])
     out["settled"] = [dict(t1=r["t1"], up=r["up"], close=r["close"], strike=r["strike"]) for r in s["settled"][-16:]]
     bc = out.get("bot")
@@ -1006,7 +1046,7 @@ def state(c):
     try: out["live"] = live_read(c)
     except Exception: out["live"] = None
     bx = s["boxes"] or {}
-    if bx: out["levels"] = dict(swl=bx.get("swl"), swh=bx.get("swh"), sweep=bx.get("sweep"),
+    if bx: out["levels"] = dict(swl=bx.get("swl"), swh=bx.get("swh"), sweep=bx.get("sweep"), swl2=bx.get("swl2"), swh2=bx.get("swh2"),
                                  boxes=[dict(kind=b[0], dir=b[1], lo=b[2], hi=b[3], tf=b[4]) for b in (bx.get("boxes") or []) if px and abs((b[2] + b[3]) / 2 / px - 1) < 0.01][-10:])
     # does the live data still back the bot's call?
     bc = out.get("bot")
@@ -1067,7 +1107,39 @@ def book_feats(c, out, now):
 #   BNB +22% (n 45) · BTC +20% · DOGE +18% · ETH +14% · SOL +15% · XRP +20% · ZEC +13% (n 53)  -> calls on
 #   HYPE +2% (older −6%) · NEAR −7% (both halves negative)                                     -> data only
 #   commodities: the rule tested 56% right, +3%/$ (older half −1%)                              -> data only
-CALL_MKTS = ("BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "ZEC")
+CALL_MKTS = ("BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "ZEC")    # engine.json "call_mkts" overrides this (synced from GitHub)
+
+
+def apply_settings(j):
+    """Install engine.json settings (local at start, then GitHub every 30 min): rules, call markets, level correction."""
+    global CALL_MKTS
+    for g in ("crypto", "commodity"):
+        if (j.get(g) or {}).get("params"): EP[g] = EN.load(g, j); EP[g]["off_gates"] = tuple(LEARN.off)
+    ENG_INFO.clear(); ENG_INFO.update(j)
+    cm = (j.get("crypto") or {}).get("call_mkts")
+    if cm: CALL_MKTS = tuple(cm)
+    lc = (j.get("crypto") or {}).get("lvl_cal")
+    if lc: LVL_CAL.update(lc)
+
+
+def learn_loop():
+    """Every minute: grade skipped calls and level forecasts; every 5 min re-decide gates/pauses; settings from GitHub."""
+    last_r = 0
+    while True:
+        try:
+            now = time.time(); LEARN.sync(apply_settings, VERSION)
+            for c in list(COINS) + list(COMMS):
+                try:
+                    LEARN.grade(c, [dict(r, tk=r.get("tk")) for r in S[c].get("settled") or []])
+                    LEARN.lv_grade(c, candles_of(c, 40), now)
+                except Exception as e: print(f"  learn {c}: {e}", flush=True)
+            if now - last_r > 300:
+                last_r = now
+                for t in LEARN.review(ENG_CALLS, now): print("  🧠 " + t, flush=True)
+                LEARN.lv_refit(dict(LVL_CAL)); EP["crypto"]["off_gates"] = tuple(LEARN.off)
+            LEARN.save()
+        except Exception as e: print(f"  learn loop: {e}", flush=True)
+        time.sleep(60)
 SUNSET_WHY = ("Calls off on this market: in the per-coin test the Dell's LAG rule didn't hold up here (HYPE +2%/$ with a losing older half, "
               "NEAR −7%/$, commodities +3%/$ with a losing older half). Live data only until a rule passes testing.")
 
@@ -1090,6 +1162,7 @@ def run_engine(c, out, now, comm, age):
              infvg5=((out.get("live") or {}).get("5m") or {}).get("infvg") if not comm else None)
     t1_ = ((out.get("tv") or {}).get("tf") or {}).get("1") or {}           # 📺 TradingView 1-min rating (gate + confirmation, backtested)
     x["tv1"], x["tv1o"] = t1_.get("all"), t1_.get("osc")
+    x["lvl"] = out.get("lvl"); x["coin_pause"] = LEARN.paused.get(c) if GROUP[c] == "crypto" else None
     bm = model_of(c, out, now)                                   # model % for the tested ⏱ LAG: the Dell's own, else the bot's push
     if bm: x["model"] = dict(side=bm["side"], p=bm["p"])
     if not comm and "BOOK" in EP[GROUP[c]]["branches"]:
@@ -1115,11 +1188,16 @@ def run_engine(c, out, now, comm, age):
     if "call" not in st and c not in CALL_MKTS:                 # sunset market: no new calls (a call already made would still be held above)
         o = dict(side=None, why=SUNSET_WHY, gates=[], off=True); ENG_OUT[key] = (now, o); return o
     o = EN.step(x, EP[GROUP[c]], st)
+    if o.get("blocked") and o.get("branch") == "LAG" and o.get("lean") and not o.get("side"):   # a call the rule would make, blocked: graded anyway
+        sd = o["lean"]; ask_ = kb.get("ya") if sd == "UP" else (1 - kb["yb"] if kb.get("yb") is not None else None)
+        if ask_: LEARN.shadow(c, int(m["t1"]), m.get("tk"), sd, round(ask_, 2), [b.split(":")[0] for b in o["blocked"]])
     if o.get("new"):
-        k = o["called"]
+        k = o["called"]; lv_ = x.get("lvl") or {}
+        wb = [g for g, on in (("TV 1M", x.get("tv1") is not None and x["tv1"] >= 0.5), ("SUPPORT IN WAY", bool(lv_.get("above") and lv_.get("s_way"))),
+                              ("5M BEAR GAP", x.get("infvg5") == -1)) if on]     # gates that would have blocked it (only when the record turned them off)
         with ENG_LOCK:
             ENG_CALLS.append(dict(c=c, t1=int(m["t1"]), tk=m.get("tk"), side=k["side"], branch=k["branch"], tier=k.get("tier"), ask=k["ask"], tl=round(k["tl"], 2),
-                                  minute=int(max(1, min(15, 15 - k["tl"] + 1))), t=int(now), result=None))
+                                  minute=int(max(1, min(15, 15 - k["tl"] + 1))), t=int(now), result=None, tvc=bool(k.get("tvc")), lvc=k.get("lvc") or None, wb=wb or None))
         eng_save()
     if o.get("flip"):
         for xx in ENG_CALLS:
@@ -1133,6 +1211,11 @@ def terminal(c, out, now):
     """Everything the terminal-style page needs beyond the basics: verdict, minute bar, tape, gates, round log, call log."""
     s = S[c]; m = s["mk"]; comm = GROUP[c] == "commodity"
     out["tv"] = tv_of(c, now)
+    try:
+        out["lvl"] = level_read(c, out, now)
+        lv = out["lvl"]
+        if lv and lv["tl"] >= 3: LEARN.lv_log(c, now, lv["px"], lv["sg"], (lv.get("S") or {}).get("px"), (lv.get("R") or {}).get("px"), min(6, int(lv["tl"])))
+    except Exception as e: out["lvl"] = None; S[c]["err"] = f"levels: {str(e)[:60]}"
     rows = CALLS.get(c, []); out["calls"] = rows[::-1][:30]
     out["record"] = dict(w=sum(x["result"] == "WIN" for x in rows), l=sum(x["result"] == "LOSS" for x in rows))
     grp = [v for k, v in CALLS.items() if GROUP[k] == GROUP[c]]
@@ -1201,7 +1284,7 @@ def terminal(c, out, now):
                       tested=(ENG_INFO.get(GROUP[c]) or {}).get("tested"), cap=max([P["lag_cap"]] + ([P.get("book_cap", .96)] if "BOOK" in P["branches"] else [])) if lagonly else P["cap"], branches=list(P["branches"]))
     out["verdict"] = dict(word=word, side=side, fired=fired, why=why[:260], ask=ask, called_min=int(max(1, min(15, 15 - k["tl"] + 1))) if side else None,
                           branch=k.get("branch"), tier=k.get("tier") if side else None, lean=lean, off=bool(o.get("off")),
-                          tvc=bool(k.get("tvc")) if side else False)
+                          tvc=bool(k.get("tvc")) if side else False, lvc=k.get("lvc") if side else None)
     mine = [x for x in ENG_CALLS if x["c"] == c and x["t1"] > now - 43200]
     out["eng_calls"] = mine[::-1][:30]
     gall = [x for x in ENG_CALLS if GROUP.get(x["c"]) == GROUP[c] and x["t1"] > now - 43200]
@@ -1259,7 +1342,7 @@ def usd_s(v): return f"${v / 1e6:.2f}M" if v >= 1e6 else f"${v / 1e3:.1f}K" if v
 
 
 BRIEF_LAB = {"🧭": "CALL", "🧪": "TESTED", "📍": "PRICE", "🛢": "FUTURES", "🪙": "FUTURES", "🟡": "PAXG", "🎯": "PROJECTED",
-             "📊": "BACKTEST", "📈": "MOVES", "📦": "LEVELS", "💸": "PRESSURE", "🕘": "LAST 10", "🤖": "OLD BOT", "🧠": "MODEL", "📺": "TRADINGVIEW", "⏳": "NEXT", "🕯": "CANDLES"}
+             "📊": "BACKTEST", "📈": "MOVES", "📦": "LEVELS", "💸": "PRESSURE", "🕘": "LAST 10", "🤖": "OLD BOT", "🧠": "MODEL", "📺": "TRADINGVIEW", "📐": "BREAK FORECAST", "🎓": "LEARNING", "⏳": "NEXT", "🕯": "CANDLES"}
 
 
 def story(c, out, now):
@@ -1287,6 +1370,24 @@ def story(c, out, now):
                           + (f" · with the 📺 TradingView skip: ~{tt['tv']['right9'] * 100:.0f}% right, ~{tt['tv']['per9'] * 100:+.0f}%/$" if tt.get("tv") and EP[GROUP[c]].get("tv_gate") else ""), tone="",
                           s=f"{tt['right'] * 100:.0f}% · {tt['per'] * 100:+.0f}%/$ · {tt['days']}d"))
     elif EG: L.append(dict(k="🧪", t="engine settings not backtested for this market group yet", tone="", s="not backtested"))
+    lv = out.get("lvl")                                          # 📐 support / resistance: chance to break before the close
+    if lv and (lv.get("S") or lv.get("R")):
+        f = lambda v: fnum(v, lv["px"]); parts, short = [], []
+        for nm, k in (("support", "S"), ("resistance", "R")):
+            x_ = lv.get(k)
+            if not x_: continue
+            verb = "projected to BREAK" if x_["brk"] >= 0.5 else "likely to HOLD" if x_["brk"] < 0.25 else "may break"
+            parts.append(f"{nm} {f(x_['px'])} ({x_['d']:.1f}σ {'below' if k == 'S' else 'above'}): {verb} before the close · {x_['brk'] * 100:.0f}% close beyond, {x_['touch'] * 100:.0f}% touch")
+            nm2 = 'sup' if k == 'S' else 'res'
+            short.append(f"{nm2} breaks {x_['brk'] * 100:.0f}%" if x_['brk'] >= 0.25 else f"{nm2} holds {(1 - x_['brk']) * 100:.0f}%")
+        if lv.get("K"):
+            if lv.get("s_way"): parts.append("price is above the target with support in between: a DOWN call has to break it (such calls won 44-46% in testing, so the Dell skips them)")
+            elif lv.get("above"): parts.append("clear path down: no support between price and the target (DOWN calls here won 58-74% in testing)")
+            elif lv.get("r_way"): parts.append("price is below the target with resistance in between: UP has to break it")
+            else: parts.append("price is below the target, no resistance before it")
+        ow = (LEARN.lv_record() or {})
+        if ow: parts.append(f"forecast check on the Dell's own {ow['n']:,} levels: said {ow['said'] * 100:.0f}% break, {ow['hap'] * 100:.0f}% happened")
+        L.append(dict(k="📐", t=" · ".join(parts), tone="dn" if lv.get("above") is False or ((lv.get("S") or {}).get("brk") or 0) >= 0.5 else "up" if lv.get("s_way") else "", s=" · ".join(short)))
     tv = out.get("tv")                                           # 📺 TradingView's own technical ratings, every timeframe
     if tv:
         nm = {"1": "1m", "5": "5m", "15": "15m", "60": "1h", "240": "4h"}
@@ -1295,6 +1396,17 @@ def story(c, out, now):
         L.append(dict(k="📺", t=f"TradingView {tv['sym']}: " + " · ".join(parts) + (f" · RSI 5m {rs:.0f}" if rs else "") + f" (updated {tv['age']}s ago; shown, not yet used for calls)",
                       tone="dn" if ((tv["tf"].get("5") or {}).get("all") or 0) <= -0.1 else "up" if ((tv["tf"].get("5") or {}).get("all") or 0) >= 0.1 else "",
                       s=f"5m {tv['tf'].get('5', {}).get('lab', '—')} · 15m {tv['tf'].get('15', {}).get('lab', '—')}"))
+    if not comm:                                                 # 🎓 what the Dell learned from its own results
+        lt = []; tot = getattr(LEARN, "total", None)
+        if tot: lt.append(f"Dell calls 14d {tot['w']}-{tot['n'] - tot['w']} ({tot['roi'] * 100:+.0f}%/$)")
+        for nm, v in (getattr(LEARN, "tags", None) or {}).items(): lt.append(f"{nm} {v['w']}-{v['n'] - v['w']} ({v['roi'] * 100:+.0f}%/$)")
+        for g, v in (getattr(LEARN, "gate_rec", None) or {}).items(): lt.append(f"gate {g}{' (OFF)' if g in LEARN.off else ''}: the calls it blocked went {v['w']}-{v['n'] - v['w']} ({v['roi'] * 100:+.0f}%/$)")
+        cr = (getattr(LEARN, "coin_rec", None) or {}).get(c)
+        if cr: lt.append(f"{c} last {cr['n']}: {cr['w']}-{cr['n'] - cr['w']} ({cr['roi'] * 100:+.0f}%/$)" + (" · PAUSED" if c in LEARN.paused else ""))
+        if LEARN.cal.get("brk"): lt.append(f"break forecast re-fitted on {LEARN.cal['brk'].get('n', 0):,} own checks")
+        if LEARN.notes: lt.append("latest change: " + LEARN.notes[-1]["txt"])
+        if not lt: lt.append("no graded Dell calls yet: it starts learning as its calls and skipped calls settle")
+        L.append(dict(k="🎓", t=" · ".join(lt), tone="", s=(f"{tot['w']}-{tot['n'] - tot['w']} · {tot['roi'] * 100:+.0f}%/$" if tot else "collecting") + (" · PAUSED" if c in LEARN.paused else "")))
     if not comm:                                                 # 🧠 the model % the LAG rule uses: the Dell's own, the bot's push beside it
         o = DM.get(c, out["t1"], now) if out.get("t1") else None; bm = BOT["model"].get(c)
         bp = bm if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE else None
@@ -1424,7 +1536,7 @@ class Handler(BaseHTTPRequestHandler):
                 g = GROUP[c]; st["tabs"] = [summary(k, now) for k in (COINS if g == "crypto" else COMMS)]
                 for x in st["tabs"]: x.pop("kbook", None)
                 st.update(group=g, feed=[x for x in BOT["feed"] if x.get("group") == g][:15], bot_ok=BOT["ok"], bot_on=topic_on(c), bot_err=BOT["err"], now=now,
-                          lag_min=LAG_MIN, lag_note=LAG_NOTE, version=VERSION, call_mkts=list(CALL_MKTS), groups={k: dict(on=k in BOT["topics"]) for k in TOPIC_FILE})
+                          lag_min=LAG_MIN, lag_note=LAG_NOTE, version=VERSION, call_mkts=list(CALL_MKTS), update=LEARN.update_available(VERSION), groups={k: dict(on=k in BOT["topics"]) for k in TOPIC_FILE})
                 return self.send(json.dumps(st, default=float))
             if u.path == "/api/candles": return self.send(json.dumps(candles_json(self.coin(q))))
             if u.path == "/api/live":                                     # fast path for the chart: forming candle + price, ~4×/s
@@ -1460,6 +1572,7 @@ def start():
             except Exception as e: TV["err"] = f"{type(e).__name__}: {str(e)[:80]}"
             time.sleep(15)
     threading.Thread(target=tv_run, daemon=True).start()
+    apply_settings(dict(ENG_INFO)); threading.Thread(target=learn_loop, daemon=True).start()
     env = [x.strip() for x in os.getenv("NTFY_TOPICS", "").split(",")]
     for i, g in enumerate(("crypto", "commodity")):
         t = env[i] if i < len(env) and env[i] else (open(TOPIC_FILE[g]).read().strip() if os.path.exists(TOPIC_FILE[g]) else "")

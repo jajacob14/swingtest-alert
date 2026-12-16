@@ -40,7 +40,8 @@
    "lag_cap": 0.7,
    "lag_strong": 0.1,
    "gap_gate": true,
-   "tv_gate": true
+   "tv_gate": true,
+   "lvl_gate": true
   },
   "tested": {
    "days": 6,
@@ -75,7 +76,27 @@
    "script": "research_fvg.py",
    "result": "LAG DOWN calls (\u22655\u00a2, 4-8 min, 40-70\u00a2) with price inside an unfilled 5-min bearish gap: crypto9 30 calls 43% right -24%/$, crypto 15 calls 33% -41%/$; all others ~+17%/$. Provisional: 6 days, overlapping coins. Other patterns (gaps, wick closes, candle runs, EMA) did not beat Kalshi's price on 79-100 days and are shown as info only."
   },
-  "tv_test": "research_tv.py (2026-12-16; TradingView's rating rebuilt from Binance candles, corr 0.93 with TradingView live; LAG calls 12-09 \u2192 12-14): TradingView 1m STRONG BUY \u2192 LAG DOWN won 41.7% (48, \u221224%/$; older \u221244%, newer \u22126%) on the 9-coin model and 47.8% (23, \u221214%; \u221223% / \u22125%) on the 5-coin model, so no call. 1m STRONG SELL won 82.7% (52, +43%/$) and 100% (24, +68%/$), 1m oscillators SELL 86% (66, +50%) and 94% (32, +62%), both halves \u2192 shown as \ud83d\udcfa confirmed. After the skip: ~70% right, ~+20%/$ (was 66.5%, +15.4%). 8 days only; re-check weekly."
+  "tv_test": "research_tv.py (2026-12-16; TradingView's rating rebuilt from Binance candles, corr 0.93 with TradingView live; LAG calls 12-09 \u2192 12-14): TradingView 1m STRONG BUY \u2192 LAG DOWN won 41.7% (48, \u221224%/$; older \u221244%, newer \u22126%) on the 9-coin model and 47.8% (23, \u221214%; \u221223% / \u22125%) on the 5-coin model, so no call. 1m STRONG SELL won 82.7% (52, +43%/$) and 100% (24, +68%/$), 1m oscillators SELL 86% (66, +50%) and 94% (32, +62%), both halves \u2192 shown as \ud83d\udcfa confirmed. After the skip: ~70% right, ~+20%/$ (was 66.5%, +15.4%). 8 days only; re-check weekly.",
+  "call_mkts": [
+   "BTC",
+   "ETH",
+   "SOL",
+   "XRP",
+   "DOGE",
+   "BNB",
+   "ZEC"
+  ],
+  "lvl_cal": {
+   "touch": {
+    "a": -0.09,
+    "b": 0.9
+   },
+   "brk": {
+    "a": -0.69,
+    "b": 0.57
+   }
+  },
+  "lvl_test": "research_levels.py (2026-12-16; levels = 1m/5m swings + boxes, the dashboard's code; LAG calls 12-09 \u2192 12-15): price above the target with support in between \u2192 DOWN won 45.7% (46, \u221219%/$) on the 9-coin model and 44.4% (18, \u221222%/$) on the 5-coin model (mostly newer days) \u2192 no call (the Dell grades the calls this skips and turns the gate off if they would have won). Clear path down: 74.3% (35, +47%) / 57.9% (19, +21%), both halves. Resistance overhead < 25% break chance: 72.9% (59, +25%) / 69.0% (29, +17%), both halves \u2192 \ud83d\udcd0 confirm. Break forecast: raw random-walk chance overstates 1-min-close breaks (said 70%, 49% happened); corrected p' = \u03c3(\u22120.69 + 0.57\u00b7logit p), Brier 0.246 \u2192 0.209 (133k level-minutes)."
  },
  "commodity": {
   "params": {
