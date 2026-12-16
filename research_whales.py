@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np, pandas as pd, requests, kalshi_whale as K
 P = lambda *a: print(*a, flush=True)
 fee = lambda a: np.ceil(np.round(7 * np.clip(a, .01, .99) * (1 - np.clip(a, .01, .99)), 6)) / 100
-NDAYS, KDAYS = int(os.getenv("WH_DAYS", 4)), int(os.getenv("WH_KDAYS", 3))
+NDAYS, KDAYS = int(os.getenv("WH_DAYS", 4)), int(os.getenv("WH_KDAYS", 4))
 T0 = time.time()
 
 # ---------------- Kalshi minute quotes (for the joins) ----------------
@@ -144,6 +144,10 @@ def kreport(O, title):
         P(f"  ${lo:>5,.0f}-{('$' + format(hi, ',.0f')) if hi < 1e8 else '+':<7} {len(G) / nd:7.1f}/day   +3min {m3:+.1f}¢ · {kstats(r1)}")
         if lo >= 1000 and r1:
             pr = np.array(r1); fav = pr[:, 0] >= 0.5
+            dd = np.array([datetime.fromtimestamp(r.t, timezone.utc).date().isoformat() for r in G.itertuples() if kjoin(r.c, r.t, r.sd, 60)])
+            for day in sorted(set(dd)):
+                m_ = (dd == day) & fav
+                if m_.sum() >= 10: P(f"      {day} with favourite: {kstats(pr[m_].tolist())}")
             if fav.sum() >= 10 and (~fav).sum() >= 10:
                 P(f"      with Kalshi's favourite: {kstats(pr[fav].tolist())}")
                 P(f"      against it            : {kstats(pr[~fav].tolist())}")
