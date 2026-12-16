@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-16.7 · whale alerts only for the market on screen · 3-stage calls on every market (opening 13m · check-in 10m · 🔒 final 5m) · 2-min live feed · 🐋 whale alerts"
+VERSION = "2026-12-16.8 · 🐋 whale tiers from backtests (position-altering / confirms / against) · alerts only for the market on screen · 3-stage calls on every market (opening 13m · check-in 10m · 🔒 final 5m) · 2-min live feed · 🐋 whale alerts"
 import engine as EN
 import dellmodel as DM
 import learn as LN                                               # the Dell learning from its own results (learn.json)
@@ -935,7 +935,7 @@ def model_of(c, out, now):
     return None
 
 
-def kalshi_flow(s, now, m, out, whale):
+def kalshi_flow(s, now, m, out, whale, gap=5.0, span=1e9):
     """Kalshi takers: who's buying UP vs DOWN ($), per-minute bars, and whale orders (same-side trades within 5 s merged)."""
     kt = sorted(s["ktr"], key=lambda x: x[0])
     def sh(sec):
@@ -949,7 +949,7 @@ def kalshi_flow(s, now, m, out, whale):
     out["kbars"] = [dict(b=b, s=s_) for b, s_ in bars]
     wh, cur = [], None
     for t, sd, usd, _, yp in kt:
-        if cur and cur["sd"] == sd and t - cur["t_last"] <= 5: cur["usd"] += usd; cur["t_last"] = t; cur["n"] += 1; continue
+        if cur and cur["sd"] == sd and t - cur["t_last"] <= gap and t - cur["t"] <= span: cur["usd"] += usd; cur["t_last"] = t; cur["n"] += 1; continue
         if cur and cur["usd"] >= whale: wh.append(cur)
         cur = dict(t=t, t_last=t, sd=sd, usd=usd, n=1, px=yp if sd == "yes" else 1 - yp)
     if cur and cur["usd"] >= whale: wh.append(cur)
@@ -1044,7 +1044,7 @@ def state(c):
     kr = list(s["kr"]); out["kraken"] = dict(px=kr[-1][1] if kr and now - kr[-1][0] < 900 else None, **flow(kr, now, 300))
     kt = [x for x in s["ktr"] if now - x[0] <= 180]; yu = sum(x[2] for x in kt if x[1] == "yes"); nu = sum(x[2] for x in kt if x[1] == "no")
     out["kflow"] = dict(yes_usd=yu, no_usd=nu, share_up=yu / (yu + nu) if yu + nu else None, n=len(kt))
-    kalshi_flow(s, now, m, out, 2000.0)
+    kalshi_flow(s, now, m, out, 1000.0, gap=1.0, span=5.0)                 # crypto: one order = fills ≤1 s apart, ≤5 s span (as tested)
     if s["book"] and now - s["book"]["t"] < 10: out["book"] = s["book"]
     ch = s["chart"] or {}; out["chart"] = {k: v for k, v in ch.items() if k in ("4h", "1h")}
     try: out["live"] = live_read(c)
@@ -1213,17 +1213,26 @@ def run_engine(c, out, now, comm, age):
     return o
 
 
-WHALE_SPOT = {"BTC": 300000, "ETH": 500000, "SOL": 100000, "BNB": 50000, "XRP": 50000, "DOGE": 25000, "HYPE": 100000, "ZEC": 125000, "NEAR": 20000,
-              **{c: HL_BIG[c] * 5 for c in COMMS}}   # one order (fills within 1 s): sized from live Coinbase trades 2026-12-16 to ~1-2 alerts/h per coin
-WHALE_K = 2000.0                                                         # Kalshi whale alert size (merged orders, both groups)
+MV = {}                                                                  # coin -> (time, typical $ per minute)
+
+
+def minute_vol(c, trades, now):
+    """Median $ traded per minute over the last hour (complete minutes): the yardstick for a spot/perp whale (R = order ÷ this)."""
+    t_, v = MV.get(c, (0, None))
+    if now - t_ < 60: return v
+    m = {}
+    for t, p, q, sd in trades:
+        if now - 3600 <= t < now // 60 * 60: m[int(t // 60)] = m.get(int(t // 60), 0.0) + p * q
+    v = float(np.median(list(m.values()))) if len(m) >= 20 else None
+    MV[c] = (now, v); return v
 
 
 def stage_step(c, out, now):
     """3-stage calls + 2-min feed + whale alerts for this market (runs for every market every few seconds)."""
     try:
         g = GROUP[c]
-        tr = [x for x in list(S[c]["trades"])[-6000:] if now - x[0] <= 300]
-        STG.whale_scan(c, g, out, now, WHALE_SPOT[c], WHALE_K, fnum, tr)
+        allt = list(S[c]["trades"]); tr = [x for x in allt[-6000:] if now - x[0] <= 300]
+        STG.whale_scan(c, g, out, now, minute_vol(c, allt, now), fnum, tr)
         out["stages"] = STG.step(c, g, out, now, list(S[c]["kh"]), dict(minute=out.get("minute"), fnum=fnum))
     except Exception as e:
         out["stages"] = None; S[c]["err"] = f"stages: {type(e).__name__}: {str(e)[:80]}"
@@ -1573,7 +1582,7 @@ class Handler(BaseHTTPRequestHandler):
                 g = GROUP[c]; st["tabs"] = [summary(k, now) for k in (COINS if g == "crypto" else COMMS)]
                 for x in st["tabs"]: x.pop("kbook", None); x["stg"] = STG.tab(x["coin"], x.get("tk"))
                 st["whales"] = STG.recent_whales(now); st["alert_topic_on"] = bool(STG.alert_topic)
-                st["whale_sizes"] = dict(kalshi=WHALE_K, spot=WHALE_SPOT[c])
+                st["whale_rules"] = dict(STG.WH, mv=MV.get(c, (0, None))[1])
                 st.update(group=g, feed=[x for x in BOT["feed"] if x.get("group") == g][:15], bot_ok=BOT["ok"], bot_on=topic_on(c), bot_err=BOT["err"], now=now,
                           lag_min=LAG_MIN, lag_note=LAG_NOTE, version=VERSION, call_mkts=list(CALL_MKTS), update=LEARN.update_available(VERSION), groups={k: dict(on=k in BOT["topics"]) for k in TOPIC_FILE})
                 return self.send(json.dumps(st, default=float))

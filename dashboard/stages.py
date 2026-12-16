@@ -47,6 +47,10 @@ class Stages:
         st = (j or {}).get("stages") or {}
         if st.get("coef"): self.coef = st["coef"]
         if st.get("tested"): self.tested = st["tested"]
+        wh = (j or {}).get("whales")
+        if wh:
+            self.WH = dict(self.WH, **{k: v for k, v in wh.items() if k != "kalshi"})
+            for g_, v in (wh.get("kalshi") or {}).items(): self.WH["kalshi"][g_] = dict(self.WH["kalshi"].get(g_, {}), **v)
 
     # ---------- forecast ----------
     def forecast(self, g, stage, x):
@@ -129,33 +133,54 @@ class Stages:
         for k in [k for k in self.feed if k[0] == c and k[1] != tk]:
             if len(self.feed) > 60: self.feed.pop(k, None)
 
-    # ---------- whales ----------
-    def whale_scan(self, c, g, out, now, spot_alert, k_alert, fnum, trades=None):
-        """Kalshi orders (merged within 5 s) >= k_alert and spot/perp orders (fills within 1 s) >= spot_alert → global alerts."""
-        tk = out.get("tk"); got = []
+    # ---------- whales (tiers from research_whales.py, 2026-12-16) ----------
+    WH = dict(spot_R=2.0, spot_floor=25000.0,
+              kalshi=dict(crypto=dict(alert_fav=5000.0, feed_fav=2000.0, feed_against=1000.0),
+                          commodity=dict(alert_against=2000.0, feed_fav=5000.0, feed_against=1000.0)))
+
+    def whale_scan(self, c, g, out, now, mv, fnum, trades=None):
+        """Classify whales: 🐋 banner only for the kinds that moved the market in testing, the rest as feed lines.
+        mv = this market's typical $ per minute (median of the last hour) for spot/perp orders."""
+        tk = out.get("tk"); tl = out.get("tl"); got = []; W = self.WH; kw = W["kalshi"][g]
+        in_win = tl is not None and 2 <= tl <= 13
         for w in out.get("kwhales") or []:
-            if w["usd"] < k_alert or now - w["t"] > 300: continue
-            got.append(dict(c=c, g=g, src="Kalshi", side=w["side"], usd=w["usd"], px=w.get("px"), t=w["t"],
-                            txt=f"🐋 {c}: ${w['usd']:,.0f} Kalshi whale bought {w['side']} at {w['px'] * 100:.0f}¢" + (f" ({w['n']} fills)" if w.get("n", 1) > 1 else "")))
-        merged, cur = [], None                                      # one order ≈ fills on one side within 1 s (not chained)
-        for t, px, q, sd in sorted(trades or [], key=lambda x: x[0]):
-            if now - t > 300: continue
-            side = "BUY" if sd > 0 else "SELL"
-            if cur and cur["side"] == side and t - cur["t"] <= 1.0: cur["usd"] += px * q; cur["n"] += 1; cur["px"] = px; continue
+            if now - w["t"] > 300: continue
+            usd, px = w["usd"], w.get("px") or 0.5; fav = px >= 0.5; base = f"{c}: ${usd:,.0f} Kalshi order for {w['side']} at {px * 100:.0f}¢"
+            alert, note = False, None
+            if g == "crypto":
+                if fav and usd >= kw["alert_fav"] and in_win and px <= 0.95:
+                    alert, note = True, "WITH the favourite · in testing, crypto whales this size with the favourite won 98% and Kalshi rose ~6¢ (3 days, provisional)"
+                elif fav and usd >= kw["feed_fav"]: note = "with the favourite (such orders won 94% in testing)"
+                elif not fav and usd >= kw["feed_against"]: note = "AGAINST the favourite · crypto whales against the favourite won only ~30% in testing"
+            else:
+                if not fav and usd >= kw["alert_against"] and in_win:
+                    alert, note = True, ("POSITION-ALTERING · against the favourite: orders this size moved Kalshi " + ("~31¢" if usd >= 5000 else "~19¢") + " toward them within a minute (100 days)")
+                elif fav and usd >= kw["feed_fav"]: note = "with the favourite (moves Kalshi only ~3¢)"
+                elif not fav and usd >= kw["feed_against"]: note = "against the favourite (moved Kalshi ~13¢ in testing)"
+            if note: got.append(dict(c=c, g=g, src="Kalshi", side=w["side"], usd=usd, px=px, t=w["t"], alert=alert, kind="kalshi",
+                                     txt=f"🐋 {base} · {note}" if alert else f"{base} · {note}"))
+        if mv and mv > 0:
+            merged, cur = [], None                                  # one order ≈ fills on one side within 1 s (not chained)
+            for t, px, q, sd in sorted(trades or [], key=lambda x: x[0]):
+                if now - t > 300: continue
+                side = "BUY" if sd > 0 else "SELL"
+                if cur and cur["side"] == side and t - cur["t"] <= 1.0: cur["usd"] += px * q; cur["n"] += 1; cur["px"] = px; continue
+                if cur: merged.append(cur)
+                cur = dict(t=t, side=side, usd=px * q, n=1, px=px)
             if cur: merged.append(cur)
-            cur = dict(t=t, side=side, usd=px * q, n=1, px=px)
-        if cur: merged.append(cur)
-        for b in merged:
-            if b["usd"] < spot_alert or now - b["t"] > 300: continue
             venue = "Hyperliquid" if g == "commodity" else "Coinbase"
-            got.append(dict(c=c, g=g, src=venue, side=b["side"], usd=b["usd"], px=b["px"], t=b["t"],
-                            txt=f"🐋 {c}: ${b['usd']:,.0f} {venue} whale {'BUY' if b['side'] == 'BUY' else 'SELL'} at {fnum(b['px'], b['px'])}" + (f" ({b['n']} fills)" if b["n"] > 1 else "")))
+            for b in merged:
+                R = b["usd"] / mv
+                if R < W["spot_R"] or b["usd"] < W["spot_floor"]: continue
+                note = (f"{R:.1f}× a typical minute's volume in one order · in testing orders ≥2× moved price ~1σ their way within a minute and Kalshi ~12¢ (about 1 in 5 reversed by 5 min)"
+                        if g == "crypto" else f"{R:.1f}× a typical minute's volume in one order (not backtested on commodities)")
+                got.append(dict(c=c, g=g, src=venue, side=b["side"], usd=b["usd"], px=b["px"], t=b["t"], alert=g == "crypto", kind="spot", R=R,
+                                txt=f"🐋 {c}: ${b['usd']:,.0f} {venue} {b['side']} at {fnum(b['px'], b['px'])} · {note}"))
         for w in got:
             wid = f"{w['c']}|{w['src']}|{w['side']}|{int(w['t'])}"
             if wid in self.wseen: continue
-            self.wseen.add(wid); w["id"] = wid; self.whales.append(w)
-            if tk: self.add_feed(c, tk, now, w["txt"], "whale")
-            self.push(w)
+            self.wseen.add(wid); w["id"] = wid
+            if w["alert"]: self.whales.append(w); self.push(w)          # top banner only (not in the update box)
         if len(self.wseen) > 5000: self.wseen = {w["id"] for w in self.whales}
 
     def recent_whales(self, now, sec=900):
