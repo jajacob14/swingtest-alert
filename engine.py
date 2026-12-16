@@ -114,9 +114,22 @@ def lag_gates(x, side, p, G):
         out.append(("5M BEAR GAP", "idle" if g5 is None else "bad" if g5 == -1 else "ok",
                     "no 5-min candles yet" if g5 is None else "price is inside an unfilled 5-min bearish gap: LAG DOWN calls here won 43% (30) / 33% (15) in testing, so no call"
                     if g5 == -1 else "not inside a 5-min bearish gap"))
+    if p.get("tv_gate") and side == "DOWN" and "LAG" in p["branches"]:      # backtested: LAG DOWN vs TradingView 1-min STRONG BUY lost
+        t1 = x.get("tv1")
+        out.append(("TV 1M", "idle" if t1 is None else "bad" if t1 >= 0.5 else "ok",
+                    "no TradingView rating yet" if t1 is None else f"TradingView 1m STRONG BUY ({t1:+.2f}): LAG DOWN calls here won 42% (48) / 48% (23) in testing, so no call"
+                    if t1 >= 0.5 else f"TradingView 1m {t1:+.2f} (blocks only at STRONG BUY ≥ +0.50)"))
     d = model_lag(x, side, p)
     if d is not None: out.insert(0, ("LAG", "ok" if d >= p["lag"] - 1e-9 else "idle", f"{side} {d * 100:+.0f}¢ vs the bot's model {x['model']['p'] * 100:.0f}% (needs {p['lag'] * 100:.0f}¢)"))
     return out
+
+
+def tv_confirms(x):
+    """TradingView 1-min rating backs a DOWN call: STRONG SELL (≤ −0.5) or oscillators on the sell side (≤ −0.1)."""
+    a, o = x.get("tv1"), x.get("tv1o")
+    if a is not None and a <= -0.5: return f"STRONG SELL {a:+.2f}"
+    if o is not None and o <= -0.1: return f"oscillators SELL {o:+.2f}"
+    return ""
 
 
 def window(p, b):
@@ -208,6 +221,8 @@ def step(x, p, st):
         st["call"]["tier"] = "STRONG" if gap >= p.get("lag_strong", 9) - 1e-9 else "STANDARD"   # STRONG = the original ≥10¢ rule
         why = (f"LAG {st['call']['tier']}: buy {side} at {S['ask'] * 100:.0f}¢, the bot's model says {x['model']['p'] * 100:.0f}% "
                f"({gap * 100:.0f}¢ cheap) · Kalshi hasn't caught up")
+        if p.get("tv_gate") and side == "DOWN" and tv_confirms(x):                # TradingView 1m STRONG SELL / oscillators SELL: tested 83-100% right
+            st["call"]["tvc"] = True; why += " · 📺 TradingView 1m confirms (" + tv_confirms(x) + ")"
     else:
         why = f"{b}: {side} {S['k'] * 100:.0f}¢ on Kalshi, fair {S['fair'] * 100:.0f}%, {S['z']:+.1f}σ past the target"
     out.update(word=side, side=side, branch=b, why=why, new=True, called=st["call"])

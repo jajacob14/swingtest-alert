@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-16.3 · Dell computes its own model % (all crypto) · calls on BTC ETH SOL XRP DOGE BNB ZEC · HYPE NEAR commodities data only · live trade streams for every market (Coinbase all coins, Hyperliquid commodities) · per-minute buy/sell bars on the chart · 5-min bearish gap gate · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-16.4 · TradingView chart + ratings · TV 1m STRONG BUY skips LAG DOWN, STRONG SELL confirms · Dell computes its own model % (all crypto) · calls on BTC ETH SOL XRP DOGE BNB ZEC · HYPE NEAR commodities data only · live trade streams for every market (Coinbase all coins, Hyperliquid commodities) · per-minute buy/sell bars on the chart · 5-min bearish gap gate · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 import dellmodel as DM                                           # the Dell's own model % (the bots' exact model code, run here)
 
@@ -532,6 +532,39 @@ def yf_bars(c):
         sn = T.boxes(d5m, "5m", n_sw=6, snaps=[now]).get(now) or {}; s15 = T.boxes(T.resample(dd.tail(4000), 900), "15m", n_sw=3, snaps=[now]).get(now) or {}
         s["boxes"] = dict(boxes=(sn.get("boxes") or []) + (s15.get("boxes") or []), sweep=sn.get("sweep") or s15.get("sweep") or 0,
                           swl=sn.get("swl"), swh=sn.get("swh"), snap=sn)
+
+
+# ---------------- TradingView: technical ratings (public scanner, same numbers as its Technical Analysis widget) ----------------
+TV_SYM = {"BTC": "COINBASE:BTCUSD", "ETH": "COINBASE:ETHUSD", "SOL": "COINBASE:SOLUSD", "XRP": "COINBASE:XRPUSD", "DOGE": "COINBASE:DOGEUSD",
+          "BNB": "BINANCE:BNBUSDT", "HYPE": "COINBASE:HYPEUSD", "ZEC": "COINBASE:ZECUSD", "NEAR": "COINBASE:NEARUSD",
+          "GOLD": "TVC:GOLD", "SILVER": "TVC:SILVER", "WTI": "TVC:USOIL", "BRENT": "TVC:UKOIL", "COPPER": "OANDA:XCUUSD",
+          "NATGAS": "OANDA:NATGASUSD", "PLATINUM": "TVC:PLATINUM", "PALLADIUM": "TVC:PALLADIUM"}
+TV_TF = (1, 5, 15, 60, 240)
+TV = {"t": 0, "d": {}, "err": None}
+
+
+def tv_label(x):
+    if x is None: return "—"
+    return "STRONG SELL" if x <= -0.5 else "SELL" if x <= -0.1 else "NEUTRAL" if x < 0.1 else "BUY" if x < 0.5 else "STRONG BUY"
+
+
+def tv_scan(_=None):
+    """One request for every market and timeframe (every 15 s): Recommend.All / MA / Other, RSI, close."""
+    cols = [f"{k}|{tf}" for tf in TV_TF for k in ("Recommend.All", "Recommend.MA", "Recommend.Other", "RSI")] + ["close|1"]
+    r = requests.post("https://scanner.tradingview.com/global/scan", timeout=15, headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"},
+                      data=json.dumps({"symbols": {"tickers": list(TV_SYM.values()), "query": {"types": []}}, "columns": cols}))
+    r.raise_for_status(); inv = {v: k for k, v in TV_SYM.items()}; d = {}
+    for x in r.json().get("data", []):
+        c = inv.get(x.get("s")); v = x.get("d") or []
+        if not c: continue
+        d[c] = dict(px=v[-1], tf={str(tf): dict(all=v[i * 4], ma=v[i * 4 + 1], osc=v[i * 4 + 2], rsi=v[i * 4 + 3]) for i, tf in enumerate(TV_TF)})
+    TV.update(t=time.time(), d=d, err=None)
+
+
+def tv_of(c, now):
+    x = TV["d"].get(c)
+    if not x or now - TV["t"] > 120: return None
+    return dict(sym=TV_SYM[c], px=x["px"], age=round(now - TV["t"]), tf={k: dict(v, lab=tv_label(v["all"])) for k, v in x["tf"].items()})
 
 
 def paxg(c):                                             # gold only: PAXG (gold token, trades 24/7, live)
@@ -1055,6 +1088,8 @@ def run_engine(c, out, now, comm, age):
     x = dict(tl=out.get("tl") or 0, z=out.get("z_fut") if comm else out.get("z"), kmid=out.get("kmid"), yb=kb.get("yb"), ya=kb.get("ya"),
              r1=r.get("r1"), r5=r.get("r5"), r15=r.get("r15"), r60=r.get("r60"), tr1=trn("1h"), tr4=trn("4h"), flow=flow, age=age,
              infvg5=((out.get("live") or {}).get("5m") or {}).get("infvg") if not comm else None)
+    t1_ = ((out.get("tv") or {}).get("tf") or {}).get("1") or {}           # 📺 TradingView 1-min rating (gate + confirmation, backtested)
+    x["tv1"], x["tv1o"] = t1_.get("all"), t1_.get("osc")
     bm = model_of(c, out, now)                                   # model % for the tested ⏱ LAG: the Dell's own, else the bot's push
     if bm: x["model"] = dict(side=bm["side"], p=bm["p"])
     if not comm and "BOOK" in EP[GROUP[c]]["branches"]:
@@ -1066,6 +1101,10 @@ def run_engine(c, out, now, comm, age):
         if old: st["call"] = dict(side=old["side"], branch=old["branch"], tl=old["tl"], ask=old["ask"], k=None, fair=None, tier=old.get("tier"))
     if "call" not in st and GROUP[c] == "crypto":                # the phone bot's ⭐ ⏱ LAG call (same tested rule, checked every minute)
         bc = next((y for y in CALLS.get(c, []) if y["t1"] == key[1] and y["branch"] == "model+lag" and y.get("ask")), None)
+        if bc and (st.get("tv_skip") or (EP[GROUP[c]].get("tv_gate") and bc["side"] == "DOWN" and x.get("tv1") is not None and x["tv1"] >= 0.5)):
+            if not st.get("tv_skip"):                            # the Dell's own rule is stricter than the phone's: TradingView 1m STRONG BUY = no call
+                st["tv_skip"] = True; ev(c, None, now, f"📺 phone bot called {bc['side']} at {bc['ask'] * 100:.0f}¢; the Dell skipped it: TradingView 1m STRONG BUY ({x['tv1']:+.2f})", t1=key[1])
+            bc = None
         if bc:                                                   # becomes this window's call here too, at the bot's price, so phone and page match
             tl_ = round(max(0.0, (key[1] - bc["t"]) / 60), 2)
             st["call"] = dict(side=bc["side"], branch="LAG", tl=tl_, ask=bc["ask"], k=None, fair=None, tier="STRONG")   # the bot uses the ≥10¢ rule
@@ -1093,6 +1132,7 @@ def run_engine(c, out, now, comm, age):
 def terminal(c, out, now):
     """Everything the terminal-style page needs beyond the basics: verdict, minute bar, tape, gates, round log, call log."""
     s = S[c]; m = s["mk"]; comm = GROUP[c] == "commodity"
+    out["tv"] = tv_of(c, now)
     rows = CALLS.get(c, []); out["calls"] = rows[::-1][:30]
     out["record"] = dict(w=sum(x["result"] == "WIN" for x in rows), l=sum(x["result"] == "LOSS" for x in rows))
     grp = [v for k, v in CALLS.items() if GROUP[k] == GROUP[c]]
@@ -1160,7 +1200,8 @@ def terminal(c, out, now):
     out["eng"] = dict(win=[lo, hi], lean=o.get("lean"), lean_branch=None if side else o.get("branch"), blocked=o.get("blocked") or [],
                       tested=(ENG_INFO.get(GROUP[c]) or {}).get("tested"), cap=max([P["lag_cap"]] + ([P.get("book_cap", .96)] if "BOOK" in P["branches"] else [])) if lagonly else P["cap"], branches=list(P["branches"]))
     out["verdict"] = dict(word=word, side=side, fired=fired, why=why[:260], ask=ask, called_min=int(max(1, min(15, 15 - k["tl"] + 1))) if side else None,
-                          branch=k.get("branch"), tier=k.get("tier") if side else None, lean=lean, off=bool(o.get("off")))
+                          branch=k.get("branch"), tier=k.get("tier") if side else None, lean=lean, off=bool(o.get("off")),
+                          tvc=bool(k.get("tvc")) if side else False)
     mine = [x for x in ENG_CALLS if x["c"] == c and x["t1"] > now - 43200]
     out["eng_calls"] = mine[::-1][:30]
     gall = [x for x in ENG_CALLS if GROUP.get(x["c"]) == GROUP[c] and x["t1"] > now - 43200]
@@ -1187,6 +1228,14 @@ def terminal(c, out, now):
         G.append(dict(name="LOCK RULE", st="ok" if lk["met"] else "idle", txt=f"{lk['side']} {lk['z']:.2f}σ (needs 2.5) · {out['tl']:.1f} min left (3-8) · ask {lk['ask'] * 100:.0f}¢ (80-97)" + (" · MET" if lk["met"] else "")))
     if lg.get("model") is not None:
         G.append(dict(name="OLD-BOT LAG", st="ok" if lg.get("on") else "idle", txt=f"{lg['side']} {lg['disc'] * 100:+.0f}¢ under the old bot's model {lg['model']:.0%}"))
+    tv = out.get("tv")
+    if tv:
+        sd = side or (out.get("eng") or {}).get("lean")
+        for k, nm in (("5", "TV 5M"), ("15", "TV 15M")):
+            v = (tv["tf"].get(k) or {}).get("all")
+            if v is None: continue
+            agree = None if abs(v) < 0.1 or not sd else (v < 0) == (sd == "DOWN")
+            G.append(dict(name=nm, st="idle" if agree is None else "ok" if agree else "warn", txt=f"TradingView {tv_label(v)} ({v:+.2f})" + ("" if agree is None else " · agrees" if agree else " · against the call") + " · info only"))
     if old["side"]:
         G.append(dict(name="OLD BOT", st="ok" if not side or old["side"] == side else "warn", txt=f"old bot says {old['side']}" + ("" if not side or old["side"] == side else f" · engine says {side}")))
     cs = out.get("consistency")
@@ -1210,7 +1259,7 @@ def usd_s(v): return f"${v / 1e6:.2f}M" if v >= 1e6 else f"${v / 1e3:.1f}K" if v
 
 
 BRIEF_LAB = {"🧭": "CALL", "🧪": "TESTED", "📍": "PRICE", "🛢": "FUTURES", "🪙": "FUTURES", "🟡": "PAXG", "🎯": "PROJECTED",
-             "📊": "BACKTEST", "📈": "MOVES", "📦": "LEVELS", "💸": "PRESSURE", "🕘": "LAST 10", "🤖": "OLD BOT", "🧠": "MODEL", "⏳": "NEXT", "🕯": "CANDLES"}
+             "📊": "BACKTEST", "📈": "MOVES", "📦": "LEVELS", "💸": "PRESSURE", "🕘": "LAST 10", "🤖": "OLD BOT", "🧠": "MODEL", "📺": "TRADINGVIEW", "⏳": "NEXT", "🕯": "CANDLES"}
 
 
 def story(c, out, now):
@@ -1234,9 +1283,18 @@ def story(c, out, now):
                           + (f" · STRONG tier (≥10¢ gap) {tt['strong']['right'] * 100:.0f}% right, {tt['strong']['per'] * 100:+.0f}%/$" if tt.get("strong") else "")
                           + (f" · BOOK CONFIDENT {tt['book']['right'] * 100:.0f}% right at {tt['book']['ask'] * 100:.0f}¢, {tt['book']['per'] * 100:+.0f}%/$ over {tt['book']['days']} days" if tt.get("book") and "BOOK" in EG.get("branches", []) else "")
                           + (f", {tt['flip'] * 100:.1f}% flipped" if tt.get("flip") is not None else "") + f", ~{tt['perday']:.0f} calls/day (all coins)"
-                          + (f" · {tt['halves']}" if tt.get("halves") else ""), tone="",
+                          + (f" · {tt['halves']}" if tt.get("halves") else "")
+                          + (f" · with the 📺 TradingView skip: ~{tt['tv']['right9'] * 100:.0f}% right, ~{tt['tv']['per9'] * 100:+.0f}%/$" if tt.get("tv") and EP[GROUP[c]].get("tv_gate") else ""), tone="",
                           s=f"{tt['right'] * 100:.0f}% · {tt['per'] * 100:+.0f}%/$ · {tt['days']}d"))
     elif EG: L.append(dict(k="🧪", t="engine settings not backtested for this market group yet", tone="", s="not backtested"))
+    tv = out.get("tv")                                           # 📺 TradingView's own technical ratings, every timeframe
+    if tv:
+        nm = {"1": "1m", "5": "5m", "15": "15m", "60": "1h", "240": "4h"}
+        parts = [f"{nm[k]} {v['lab']}" + (f" ({v['all']:+.2f})" if v.get("all") is not None else "") for k, v in tv["tf"].items()]
+        rs = (tv["tf"].get("5") or {}).get("rsi")
+        L.append(dict(k="📺", t=f"TradingView {tv['sym']}: " + " · ".join(parts) + (f" · RSI 5m {rs:.0f}" if rs else "") + f" (updated {tv['age']}s ago; shown, not yet used for calls)",
+                      tone="dn" if ((tv["tf"].get("5") or {}).get("all") or 0) <= -0.1 else "up" if ((tv["tf"].get("5") or {}).get("all") or 0) >= 0.1 else "",
+                      s=f"5m {tv['tf'].get('5', {}).get('lab', '—')} · 15m {tv['tf'].get('15', {}).get('lab', '—')}"))
     if not comm:                                                 # 🧠 the model % the LAG rule uses: the Dell's own, the bot's push beside it
         o = DM.get(c, out["t1"], now) if out.get("t1") else None; bm = BOT["model"].get(c)
         bp = bm if bm and m_ok(out, bm["t"]) and now - bm["t"] <= LAG_AGE else None
@@ -1396,6 +1454,12 @@ def start():
         loop(k_market, 5, 15, c); loop(k_book, 2, 10, c); loop(k_trades, 4, 30, c); loop(k_settled, 60, 300, c); loop(yf_bars, 20, 120, c)
         loop(hl_candles, 30, 120, c)
     loop(paxg, 3, 30, "GOLD")
+    def tv_run():
+        while True:
+            try: tv_scan()
+            except Exception as e: TV["err"] = f"{type(e).__name__}: {str(e)[:80]}"
+            time.sleep(15)
+    threading.Thread(target=tv_run, daemon=True).start()
     env = [x.strip() for x in os.getenv("NTFY_TOPICS", "").split(",")]
     for i, g in enumerate(("crypto", "commodity")):
         t = env[i] if i < len(env) and env[i] else (open(TOPIC_FILE[g]).read().strip() if os.path.exists(TOPIC_FILE[g]) else "")
