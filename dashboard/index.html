@@ -178,11 +178,14 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
 .sfeed .ft{padding:3px 8px 5px;font-size:10.5px;color:var(--dim);border-top:1px solid var(--line)}
 .sfeed .ft input{background:transparent;border:1px solid var(--line2);color:var(--t);font:11px var(--mono);padding:2px 5px;width:150px}
 .sfeed .ft button{background:transparent;border:1px solid var(--line2);color:var(--grey);font:10px var(--mono);padding:2px 6px;cursor:pointer}
-#whalebar{position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:50;width:min(640px,calc(100% - 24px));display:none}
-#whalebar .wb{background:#06202e;border:2px solid #7fd8ff;box-shadow:0 0 30px rgba(127,216,255,.45);padding:12px 14px;display:flex;gap:12px;align-items:center;cursor:pointer;animation:wpulse 1.2s ease-in-out 3}
-#whalebar .wb .ic{font-size:34px}#whalebar .wb b{font-family:var(--big);font-size:20px;letter-spacing:.02em;color:#c8f0ff;display:block}
-#whalebar .wb span{color:#a9d9ee;font-size:12px}#whalebar .x{margin-left:auto;color:#a9d9ee;font-size:18px;padding:0 4px}
-@keyframes wpulse{0%,100%{transform:scale(1)}50%{transform:scale(1.02)}}
+#whalebar{position:fixed;right:10px;top:124px;z-index:50;width:min(300px,calc(100% - 20px));display:flex;flex-direction:column;gap:8px;pointer-events:none}
+#whalebar .wb{pointer-events:auto;background:#06202e;border:2px solid #7fd8ff;box-shadow:0 0 22px rgba(127,216,255,.4);padding:9px 10px;display:flex;gap:9px;align-items:flex-start;cursor:pointer;animation:wslide .35s ease-out}
+#whalebar .wb.big{border-color:#ffd36b;box-shadow:0 0 26px rgba(255,211,107,.5);background:#211a06}
+#whalebar .wb .ic{font-size:24px;line-height:1}#whalebar .wb b{font-family:var(--big);font-size:15px;letter-spacing:.02em;color:#c8f0ff;display:block;line-height:1.15}
+#whalebar .wb.big b{color:#ffe7a8}
+#whalebar .wb span{color:#a9d9ee;font-size:11px;line-height:1.3}#whalebar .x{margin-left:auto;color:#a9d9ee;font-size:15px;padding:0 2px}
+@keyframes wslide{from{transform:translateX(110%);opacity:0}to{transform:none;opacity:1}}
+@media (max-width:700px){#whalebar{top:auto;bottom:10px;width:min(280px,calc(100% - 20px))}}
 .tab .sb{font-size:10px;letter-spacing:.04em}
 .bell{background:transparent;border:1px solid var(--line2);color:var(--grey);font:11px var(--mono);padding:3px 7px;cursor:pointer;margin-left:6px}
 .bell.on{color:#7fd8ff;border-color:#7fd8ff}
@@ -379,7 +382,7 @@ function setGroup() {
   try { localStorage.setItem("lastIn", JSON.stringify(lastIn)); } catch (e) {}
   document.querySelectorAll("#grp button").forEach(b => b.classList.toggle("on", b.dataset.g === group));
 }
-function go(c) { WSHOWN = Date.now() / 1000; $("whalebar").style.display = "none"; coin = c; location.hash = c; S = null; liveLast = 0; setGroup(); candles(true); poll(); tabs(); tvWidgets(); window.scrollTo({top: 0, behavior: "smooth"}); }
+function go(c) { WSHOWN = Date.now() / 1000; $("whalebar").innerHTML = ""; coin = c; location.hash = c; S = null; liveLast = 0; setGroup(); candles(true); poll(); tabs(); tvWidgets(); window.scrollTo({top: 0, behavior: "smooth"}); }
 document.querySelectorAll("#grp button").forEach(b => b.onclick = () => { if (b.dataset.g !== group) go(lastIn[b.dataset.g] || GROUPS[b.dataset.g][0]); });
 setGroup();
 let S = null, lastOk = 0, hist = {}, curTk = {};
@@ -725,13 +728,19 @@ function whales(list) {
   const fresh = list.filter(w => !WSEEN.has(w.id));
   if (!fresh.length) return;
   fresh.forEach(w => WSEEN.add(w.id)); try { localStorage.setItem("wseen", JSON.stringify([...WSEEN].slice(-400))); } catch (e) {}
-  const w = fresh[0], more = fresh.length - 1;
-  $("whalebar").innerHTML = `<div class="wb" data-c="${esc(w.c)}"><span class="ic">🐋</span><div><b>${w.kind === "spot" ? "SPOT WHALE" : w.g === "commodity" ? "POSITION-ALTERING WHALE" : "WHALE WITH THE FAVOURITE"} · ${esc(w.c)} · ${usd(w.usd)} ${esc(w.side)}</b><span>${esc(w.txt.replace(/^🐋\s*/, ""))}${more ? " · +" + more + " more" : ""} · ${fmtT(w.t)}</span></div><span class="x" title="dismiss">✕</span></div>`;
-  $("whalebar").style.display = "block"; clearTimeout(WHIDE); WHIDE = setTimeout(() => $("whalebar").style.display = "none", 45000);
+  const bar = $("whalebar"), w = fresh[0];
+  if (innerWidth > 700) { const tb = $("tabs"); bar.style.top = Math.max(10, (tb ? tb.getBoundingClientRect().bottom : 100) + 12) + "px"; } else bar.style.top = "";
+  fresh.slice(0, 3).reverse().forEach(x => {                  // right-hand stack, newest on top, max 3, each fades after 45 s
+    const d = document.createElement("div"); d.className = "wb" + (x.big ? " big" : ""); d.dataset.c = x.c;
+    const kind = x.kind === "spot" ? "SPOT WHALE" : (x.big ? "BIG WHALE $10K+" : "WHALE $5K+") + (x.g === "commodity" ? " · POSITION-ALTERING" : " · WITH FAVOURITE");
+    d.innerHTML = `<span class="ic">${x.big ? "🐋🐋" : "🐋"}</span><div><b>${kind}<br>${esc(x.c)} · ${usd(x.usd)} ${esc(x.side)}</b><span>${esc(x.txt.replace(/^🐋\s*/, ""))} · ${fmtT(x.t)}</span></div><span class="x" title="dismiss">✕</span>`;
+    bar.prepend(d); setTimeout(() => d.remove(), 45000);
+  });
+  while (bar.children.length > 3) bar.lastChild.remove();
   if (BELL) { beep(); try { if (window.Notification && Notification.permission === "granted") new Notification(`🐋 Whale · ${w.c} · ${usd(w.usd)}`, {body: w.txt, tag: w.id}); } catch (e) {} }
 }
 document.addEventListener("click", e => { const wb = e.target.closest && e.target.closest("#whalebar .wb"); if (!wb) return;
-  $("whalebar").style.display = "none"; if (!e.target.classList.contains("x") && wb.dataset.c !== coin) go(wb.dataset.c); });
+  wb.remove(); if (!e.target.classList.contains("x") && wb.dataset.c !== coin) go(wb.dataset.c); });
 async function poll() {
   try {
     const s = await (await fetch(`/api/state?coin=${coin}`)).json();

@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-16.8 · 🐋 whale tiers from backtests (position-altering / confirms / against) · alerts only for the market on screen · 3-stage calls on every market (opening 13m · check-in 10m · 🔒 final 5m) · 2-min live feed · 🐋 whale alerts"
+VERSION = "2026-12-16.9 · 🐋 whales $5K+ (🐋🐋 $10K+) in a right-side stack · 🐋 whale tiers from backtests (position-altering / confirms / against) · alerts only for the market on screen · 3-stage calls on every market (opening 13m · check-in 10m · 🔒 final 5m) · 2-min live feed · 🐋 whale alerts"
 import engine as EN
 import dellmodel as DM
 import learn as LN                                               # the Dell learning from its own results (learn.json)
@@ -59,7 +59,7 @@ FIVE = ("BTC", "ETH", "SOL", "XRP", "DOGE")                              # the 5
 # futures (≈10 min delayed, shifted to Pyth's level with the basis seen at recent settlements) and, for gold, PAXG (24/7 token).
 COMMS = ("GOLD", "SILVER", "WTI", "BRENT", "COPPER", "NATGAS", "PALLADIUM", "PLATINUM")    # Kalshi's on-screen order
 UNIT = {"GOLD": "oz", "SILVER": "oz", "PLATINUM": "oz", "PALLADIUM": "oz", "WTI": "bbl", "BRENT": "bbl", "NATGAS": "MMBtu", "COPPER": "lb"}
-CWHALE, CWHALE_ALERT = 500.0, 2000.0                                     # the commodity bot's whale sizes (merged Kalshi orders)
+CWHALE, CWHALE_ALERT = 500.0, 5000.0                                     # the commodity bot's whale sizes (merged Kalshi orders)
 # Live commodity trading: Hyperliquid's trade.xyz perps (24/7, public, no key) track the same futures. Their mid sat within a few
 # cents of Kalshi's strikes in the 2026-12-15 probe (gold 3705.15 vs 3706.21, silver 42.85 vs 42.83, WTI 75.66 vs 75.68), so the
 # live price, 1-min candles, buy/sell pressure and book for commodities come from there, shifted by the basis seen at settlements.

@@ -136,7 +136,8 @@ class Stages:
     # ---------- whales (tiers from research_whales.py, 2026-12-16) ----------
     WH = dict(spot_R=2.0, spot_floor=25000.0,
               kalshi=dict(crypto=dict(alert_fav=5000.0, feed_fav=2000.0, feed_against=1000.0),
-                          commodity=dict(alert_against=2000.0, feed_fav=5000.0, feed_against=1000.0)))
+                          commodity=dict(alert_against=5000.0, feed_fav=5000.0, feed_against=1000.0)),
+              big=10000.0)                                # Kalshi whale alerts: $5K minimum, $10K+ = BIG WHALE
 
     def whale_scan(self, c, g, out, now, mv, fnum, trades=None):
         """Classify whales: 🐋 banner only for the kinds that moved the market in testing, the rest as feed lines.
@@ -154,10 +155,10 @@ class Stages:
                 elif not fav and usd >= kw["feed_against"]: note = "AGAINST the favourite · crypto whales against the favourite won only ~30% in testing"
             else:
                 if not fav and usd >= kw["alert_against"] and in_win:
-                    alert, note = True, ("POSITION-ALTERING · against the favourite: orders this size moved Kalshi " + ("~31¢" if usd >= 5000 else "~19¢") + " toward them within a minute (100 days)")
+                    alert, note = True, "POSITION-ALTERING · against the favourite: orders $5K+ moved Kalshi ~31¢ toward them within a minute (100 days)"
                 elif fav and usd >= kw["feed_fav"]: note = "with the favourite (moves Kalshi only ~3¢)"
                 elif not fav and usd >= kw["feed_against"]: note = "against the favourite (moved Kalshi ~13¢ in testing)"
-            if note: got.append(dict(c=c, g=g, src="Kalshi", side=w["side"], usd=usd, px=px, t=w["t"], alert=alert, kind="kalshi",
+            if note: got.append(dict(c=c, g=g, src="Kalshi", side=w["side"], usd=usd, px=px, t=w["t"], alert=alert, kind="kalshi", big=usd >= W.get("big", 10000.0),
                                      txt=f"🐋 {base} · {note}" if alert else f"{base} · {note}"))
         if mv and mv > 0:
             merged, cur = [], None                                  # one order ≈ fills on one side within 1 s (not chained)
