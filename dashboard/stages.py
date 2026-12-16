@@ -149,7 +149,7 @@ class Stages:
             alert, note = False, None
             if g == "crypto":
                 if fav and usd >= kw["alert_fav"] and in_win and px <= 0.95:
-                    alert, note = True, "WITH the favourite · in testing, crypto whales this size with the favourite won 98% and Kalshi rose ~6¢ (3 days, provisional)"
+                    alert, note = True, "WITH the favourite · tested 4 days: whales this size with the favourite won 98%, Kalshi rose ~6¢, and following at the ask a minute later made +6.5% per $ (positive every day)"
                 elif fav and usd >= kw["feed_fav"]: note = "with the favourite (such orders won 94% in testing)"
                 elif not fav and usd >= kw["feed_against"]: note = "AGAINST the favourite · crypto whales against the favourite won only ~30% in testing"
             else:
