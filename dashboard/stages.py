@@ -34,7 +34,7 @@ class Stages:
         try:
             j = json.load(open(PATH)); self.rows = j.get("rows", [])[-6000:]; self.alert_topic = j.get("alert_topic", "")
         except Exception: pass
-        self.saved = time.time()
+        self.saved = time.time(); self.on_screen = lambda c: True
 
     def save(self, force=False):
         if not force and time.time() - self.saved < 30: return
@@ -168,7 +168,7 @@ class Stages:
         self.alert_topic = t; self.save(force=True)
 
     def push(self, w):
-        if not self.alert_topic: return
+        if not self.alert_topic or not self.on_screen(w["c"]): return
         now = time.time(); day = time.strftime("%Y-%m-%d")
         if self.push_day[0] != day: self.push_day = [day, 0]
         if self.push_day[1] >= 150 or now - self.push_t.get(w["c"], 0) < 120: return

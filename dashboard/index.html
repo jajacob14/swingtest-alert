@@ -379,7 +379,7 @@ function setGroup() {
   try { localStorage.setItem("lastIn", JSON.stringify(lastIn)); } catch (e) {}
   document.querySelectorAll("#grp button").forEach(b => b.classList.toggle("on", b.dataset.g === group));
 }
-function go(c) { coin = c; location.hash = c; S = null; liveLast = 0; setGroup(); candles(true); poll(); tabs(); tvWidgets(); window.scrollTo({top: 0, behavior: "smooth"}); }
+function go(c) { WSHOWN = Date.now() / 1000; $("whalebar").style.display = "none"; coin = c; location.hash = c; S = null; liveLast = 0; setGroup(); candles(true); poll(); tabs(); tvWidgets(); window.scrollTo({top: 0, behavior: "smooth"}); }
 document.querySelectorAll("#grp button").forEach(b => b.onclick = () => { if (b.dataset.g !== group) go(lastIn[b.dataset.g] || GROUPS[b.dataset.g][0]); });
 setGroup();
 let S = null, lastOk = 0, hist = {}, curTk = {};
@@ -707,7 +707,7 @@ async function setAlertTopic(t) {
   try { const r = await (await fetch("/api/alert_topic", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({topic: t})})).json(); if (!r.ok) alert(r.error || "could not save"); poll(); } catch (e) { alert(e); }
 }
 // ---- 🐋 whale alerts: banner on every page, sound + desktop notification when the bell is on ----
-let WSEEN = new Set(), BELL = false, AC = null, WHIDE = null; const WT0 = Date.now() / 1000 - 90;
+let WSEEN = new Set(), BELL = false, AC = null, WHIDE = null, WSHOWN = Date.now() / 1000 - 90; const WT0 = WSHOWN;
 try { WSEEN = new Set(JSON.parse(localStorage.getItem("wseen") || "[]")); BELL = localStorage.getItem("bell") === "1"; } catch (e) {}
 function bellUI() { $("bell").classList.toggle("on", BELL); $("bell").textContent = BELL ? "🔔 whale alerts on" : "🔕 whale alerts"; }
 function beep() {
@@ -720,12 +720,13 @@ $("bell").onclick = () => { BELL = !BELL; try { localStorage.setItem("bell", BEL
   if (BELL) { beep(); try { if (window.Notification && Notification.permission === "default") Notification.requestPermission(); } catch (e) {} } bellUI(); };
 bellUI();
 function whales(list) {
-  list = list || []; list.forEach(w => { if (w.t < WT0) WSEEN.add(w.id); });
+  list = (list || []).filter(w => w.c === coin);            // only the market on screen
+  list.forEach(w => { if (w.t < WT0 || w.t < WSHOWN) WSEEN.add(w.id); });
   const fresh = list.filter(w => !WSEEN.has(w.id));
   if (!fresh.length) return;
   fresh.forEach(w => WSEEN.add(w.id)); try { localStorage.setItem("wseen", JSON.stringify([...WSEEN].slice(-400))); } catch (e) {}
   const w = fresh[0], more = fresh.length - 1;
-  $("whalebar").innerHTML = `<div class="wb" data-c="${esc(w.c)}"><span class="ic">🐋</span><div><b>WHALE · ${esc(w.c)} · ${usd(w.usd)} ${esc(w.side)}</b><span>${esc(w.txt.replace(/^🐋\s*/, ""))}${more ? " · +" + more + " more" : ""} · ${fmtT(w.t)}${w.c !== coin ? " · tap to open " + esc(w.c) : ""}</span></div><span class="x" title="dismiss">✕</span></div>`;
+  $("whalebar").innerHTML = `<div class="wb" data-c="${esc(w.c)}"><span class="ic">🐋</span><div><b>WHALE · ${esc(w.c)} · ${usd(w.usd)} ${esc(w.side)}</b><span>${esc(w.txt.replace(/^🐋\s*/, ""))}${more ? " · +" + more + " more" : ""} · ${fmtT(w.t)}</span></div><span class="x" title="dismiss">✕</span></div>`;
   $("whalebar").style.display = "block"; clearTimeout(WHIDE); WHIDE = setTimeout(() => $("whalebar").style.display = "none", 45000);
   if (BELL) { beep(); try { if (window.Notification && Notification.permission === "granted") new Notification(`🐋 Whale · ${w.c} · ${usd(w.usd)}`, {body: w.txt, tag: w.id}); } catch (e) {} }
 }
