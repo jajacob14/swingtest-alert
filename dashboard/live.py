@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-16.1 · live trade streams for every market (Coinbase all coins, Hyperliquid commodities) · per-minute buy/sell bars on the chart · 5-min bearish gap gate · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
+VERSION = "2026-12-16.2 · Dell calls only on BTC ETH SOL XRP DOGE (other markets data only until viable) · live trade streams for every market (Coinbase all coins, Hyperliquid commodities) · per-minute buy/sell bars on the chart · 5-min bearish gap gate · live candles (4×/s) · more LAG calls (≥5¢, tiers) · grading fix · window shown on calls · compact briefing tiles · bot LAG calls shown · LAG calls · CRYPTO/COMMODITIES tabs"   # shown in the page header and this window: check you run the latest
 import engine as EN
 
 # ---------------- the terminal engine (engine.py): its own calls, logged and graded here ----------------
@@ -1017,6 +1017,11 @@ def book_feats(c, out, now):
     return 1 / (1 + math.exp(-max(-30, min(30, zz))))
 
 
+CALL_MKTS = ("BTC", "ETH", "SOL", "XRP", "DOGE")             # user: calls only where the tested LAG rule fits; the rest are sunset (data only) until viable
+SUNSET_WHY = ("Calls off on this market: the Dell's LAG rule runs only on BTC, ETH, SOL, XRP and DOGE, the markets the bot sends its model % for "
+              "and where the rule tested well. This market is data only until its own rule passes testing.")
+
+
 def run_engine(c, out, now, comm, age):
     """One engine step per market every 2 s (not per page request), with the window's state kept between steps."""
     m = S[c]["mk"]; key = (c, int(m["t1"])); last = ENG_OUT.get(key)
@@ -1051,6 +1056,8 @@ def run_engine(c, out, now, comm, age):
                 ENG_CALLS.append(dict(c=c, t1=key[1], tk=m.get("tk"), side=bc["side"], branch="LAG", tier="STRONG", ask=bc["ask"], tl=tl_,
                                       minute=int(max(1, min(15, 15 - tl_ + 1))), t=int(bc["t"]), result=None, src="bot"))
             eng_save(); ev(c, None, now, f"🧭 took the bot's ⭐ LAG call: {bc['side']} at {bc['ask'] * 100:.0f}¢", t1=key[1])
+    if "call" not in st and c not in CALL_MKTS:                 # sunset market: no new calls (a call already made would still be held above)
+        o = dict(side=None, why=SUNSET_WHY, gates=[], off=True); ENG_OUT[key] = (now, o); return o
     o = EN.step(x, EP[GROUP[c]], st)
     if o.get("new"):
         k = o["called"]
@@ -1106,12 +1113,12 @@ def terminal(c, out, now):
     age = age_k if comm else max(age_p, age_k)
     eng_grade(c)
     o = run_engine(c, out, now, comm, age); P = EP[GROUP[c]]
-    side = o.get("side"); word = side or "STAY OUT"; fired = [o["branch"]] if side and o.get("branch") else []
+    side = o.get("side"); word = side or ("DATA ONLY" if o.get("off") else "STAY OUT"); fired = [o["branch"]] if side and o.get("branch") else []
     k = o.get("called") or {}
     if side: fired.append("HOLD")
     out["trouble"] = False                                        # user: a call never looks like it changes once made
     why = o.get("why") or ""
-    if not side and EN.special(P) and "LAG" in P["branches"]:
+    if not side and not o.get("off") and EN.special(P) and "LAG" in P["branches"]:
         if not topic_on(c): why = "LAG needs the bot's model %: type your ntfy topic above to turn on calls"
         elif not BOT["model"].get(c) or not m_ok(out, BOT["model"][c]["t"]): why += " · waiting for the bot's model % for this window"
     bc, lk, lg = out.get("bot") or {}, out.get("lock") or {}, out.get("lag") or {}
@@ -1135,7 +1142,7 @@ def terminal(c, out, now):
     out["eng"] = dict(win=[lo, hi], lean=o.get("lean"), lean_branch=None if side else o.get("branch"), blocked=o.get("blocked") or [],
                       tested=(ENG_INFO.get(GROUP[c]) or {}).get("tested"), cap=max([P["lag_cap"]] + ([P.get("book_cap", .96)] if "BOOK" in P["branches"] else [])) if lagonly else P["cap"], branches=list(P["branches"]))
     out["verdict"] = dict(word=word, side=side, fired=fired, why=why[:260], ask=ask, called_min=int(max(1, min(15, 15 - k["tl"] + 1))) if side else None,
-                          branch=k.get("branch"), tier=k.get("tier") if side else None, lean=lean)
+                          branch=k.get("branch"), tier=k.get("tier") if side else None, lean=lean, off=bool(o.get("off")))
     mine = [x for x in ENG_CALLS if x["c"] == c and x["t1"] > now - 43200]
     out["eng_calls"] = mine[::-1][:30]
     gall = [x for x in ENG_CALLS if GROUP.get(x["c"]) == GROUP[c] and x["t1"] > now - 43200]
@@ -1330,7 +1337,7 @@ class Handler(BaseHTTPRequestHandler):
                 g = GROUP[c]; st["tabs"] = [summary(k, now) for k in (COINS if g == "crypto" else COMMS)]
                 for x in st["tabs"]: x.pop("kbook", None)
                 st.update(group=g, feed=[x for x in BOT["feed"] if x.get("group") == g][:15], bot_ok=BOT["ok"], bot_on=topic_on(c), bot_err=BOT["err"], now=now,
-                          lag_min=LAG_MIN, lag_note=LAG_NOTE, version=VERSION, groups={k: dict(on=k in BOT["topics"]) for k in TOPIC_FILE})
+                          lag_min=LAG_MIN, lag_note=LAG_NOTE, version=VERSION, call_mkts=list(CALL_MKTS), groups={k: dict(on=k in BOT["topics"]) for k in TOPIC_FILE})
                 return self.send(json.dumps(st, default=float))
             if u.path == "/api/candles": return self.send(json.dumps(candles_json(self.coin(q))))
             if u.path == "/api/live":                                     # fast path for the chart: forming candle + price, ~4×/s

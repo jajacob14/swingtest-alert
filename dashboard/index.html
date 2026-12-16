@@ -354,7 +354,8 @@ function tabs() {
   $("tabs").innerHTML = T.map(x => {
     const ec = x.eng_call;                                  // the engine's call for this window: once made it stays until the close
     const v = ec ? ec.side : null;
-    const icon = ec ? "🔒" : "";
+    const off = !ec && S && S.call_mkts && !S.call_mkts.includes(x.coin);   // sunset market: live data, no calls
+    const icon = ec ? "🔒" : off ? '<span class="dim" style="font-size:10px">data only</span>' : "";
     const d = x.dist == null ? `<span class="dim">waiting…</span>` : `<span class="${x.dist >= 0 ? "up" : "dn"}">${x.dist >= 0 ? "▲" : "▼"} ${sgn(x.dist, a => fmt(a, x.px))} (${sgn(x.dist_pct, a => a.toFixed(2))}%)</span>`;
     return `<div class="tab ${x.coin === coin ? "on" : ""}" data-c="${esc(x.coin)}"><div class="r1"><span>${esc(x.coin)} ${icon}</span><span class="v ${v || ""}">${v || "—"}</span></div>
       <div class="r2">${x.closed ? '<span class="am">closed · break</span>' : d}</div><div class="r3">${x.px != null ? fmt(x.px) : ""}${x.kmid != null ? " · UP " + c0(x.kmid) : ""}${x.tl != null ? " · " + Math.max(0, x.tl).toFixed(1) + "m" : ""}</div></div>`;
@@ -424,7 +425,7 @@ function render(s) {
   $("tk").textContent = s.tk || "—"; $("minute").textContent = s.minute != null ? Math.min(15, s.minute).toFixed(1) : "—";
   const LN = V.lean, showLean = !side && LN && LN.strength !== "toss-up";
   const closed = V.word === "CLOSED" || V.word === "NEXT";
-  const w = $("word"); w.className = "word " + (side || "STAY"); w.innerHTML = side ? side : V.word === "CLOSED" ? "CLOSED" : V.word === "NEXT" ? "NEXT<br>WINDOW" : "NO CALL<br>YET";
+  const w = $("word"); w.className = "word " + (side || "STAY"); w.innerHTML = side ? side : V.word === "CLOSED" ? "CLOSED" : V.word === "NEXT" ? "NEXT<br>WINDOW" : V.off ? "DATA<br>ONLY" : "NO CALL<br>YET";
   $("closedbox").innerHTML = closed ? `<div class="closed">⏸ ${esc(V.why)}</div>` : "";
   $("story").innerHTML = (s.story || []).map(x => { const id = x.k + (x.lab || "");
     return `<li class="${esc(x.tone)}${BOPEN.has(id) ? " open" : ""}" data-id="${esc(id)}"><i>${esc(x.k)} ${esc(x.lab || "")}</i><b>${esc(x.s || x.t)}</b><em>${esc(x.t)}</em></li>`; }).join("");
@@ -435,14 +436,15 @@ function render(s) {
   const EG = s.eng || {};
   if (V.tier) chips.push(`<span class="chip ${V.tier === "STRONG" || V.tier === "CONFIDENT" ? "lk" : ""}">${V.tier === "STRONG" ? "★ STRONG (≥10¢ gap)" : V.tier === "CONFIDENT" ? "◆ CONFIDENT (order book)" : "STANDARD (5-10¢ gap)"}</span>`);
   if (V.called_min) chips.push(`<span class="chip lk">● ${esc(coin)} ${s.t1 ? fmtT(s.t1 - 900) + "–" + fmtT(s.t1) + " window" : ""} · called min ${V.called_min} · final</span>`);
+  else if (V.off) chips.push(`<span class="chip">calls off · data only until this market's rule passes testing</span>`);
   else if (!side && EG.lean) chips.push(`<span class="chip lean">${esc(EG.lean_branch || "")} → ${esc(EG.lean)}${(EG.blocked || []).length ? " · blocked" : " · waiting for the call window"}</span>`);
   else if (!side && LN) chips.push(`<span class="chip lean">live lean ${esc(LN.side)} ${(LN.p * 100).toFixed(0)}% · ${esc(LN.strength)}${LN.agree ? "" : " · signals split"} · not a bot call</span>`);
   else if (!side) chips.push(`<span class="chip">no branch fired</span>`);
 
-  if (!s.bot_on) { if (!$("topicV") || $("topicV").dataset.g !== group) $("vtopic").innerHTML = `<div class="vtopic"><span class="dim">${group === "crypto" ? "Crypto" : "Commodity"} bot's ntfy topic (turns on LAG calls):</span>
+  if (!s.bot_on && !(V.off && group === "commodity")) { if (!$("topicV") || $("topicV").dataset.g !== group) $("vtopic").innerHTML = `<div class="vtopic"><span class="dim">${group === "crypto" ? "Crypto" : "Commodity"} bot's ntfy topic (turns on LAG calls):</span>
       <input class="topic" id="topicV" data-g="${group}" placeholder="ntfy topic" autocomplete="off" style="max-width:200px"> <button onclick="saveTopic(document.getElementById('topicV').value)">CONNECT</button></div>`; }
   else $("vtopic").innerHTML = "";
-  if (V.ask != null) chips.push(`<span class="chip">ask ${c0(V.ask)}</span>`);
+  if (V.ask != null && !V.off) chips.push(`<span class="chip">ask ${c0(V.ask)}</span>`);
   
   if (EG.win) $("mlabw").textContent = `⭐ ENGINE CALLS ${EG.win[1]}→${EG.win[0]} MIN LEFT · CAP ${Math.round(EG.cap * 100)}¢`;
   $("chips").innerHTML = chips.join("");
