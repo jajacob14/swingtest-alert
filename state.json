@@ -37,33 +37,7 @@
   "PALLADIUM": "KXPALLADIUM15M-26DEC171700-00"
  },
  "skipslot": "2026-12-17 16:52",
- "lpos": {
-  "SILVER": {
-   "side": 1,
-   "entry": 43.491516984545264,
-   "stop": 0,
-   "tgt": 0,
-   "best": 43.491516984545264,
-   "n": 0,
-   "t0": 1797544261.293695,
-   "kind": "fav15",
-   "k": {
-    "ticker": "KXSILVER15M-26DEC171700-00",
-    "side": "YES",
-    "cost": 0.88,
-    "k": 43.393,
-    "close": "2026-12-17 22:00:00+00:00"
-   },
-   "tp": 0.995,
-   "bail": 0.6,
-   "parent": null,
-   "prob": 0.9146440158117556,
-   "id": 4932,
-   "at": "4:51 PM",
-   "at_px": "$43.492",
-   "early": false
-  }
- },
+ "lpos": {},
  "skipped": {
   "12:00\u201312:15": [
    "BRENT",
@@ -480,7 +454,7 @@
  "ihm_day": {
   "NATGAS": "2026-11-02"
  },
- "mode": "night",
+ "mode": "idle",
  "regime": {
   "PLATINUM": "NORMAL",
   "NATGAS": "NORMAL",
@@ -503,10 +477,10 @@
  },
  "open": {
   "BRENT": false,
-  "WTI": true,
+  "WTI": false,
   "NATGAS": false,
   "GOLD": false,
-  "SILVER": true,
+  "SILVER": false,
   "COPPER": false,
   "PLATINUM": false,
   "PALLADIUM": false
@@ -8839,11 +8813,11 @@
    "raw": "1-0"
   },
   "SILVER|fav15": {
-   "n": 605.0,
-   "w": 544.0,
+   "n": 606.0,
+   "w": 545.0,
    "rate": 0.899,
    "expected": 0.913,
-   "raw": "544-61"
+   "raw": "545-61"
   },
   "SILVER|lock": {
    "n": 3.0,
@@ -10456,8 +10430,8 @@
  ],
  "platt": {
   "a": -0.0979,
-  "b": 0.9865,
-  "n": 4842
+  "b": 0.9866,
+  "n": 4843
  },
  "favwhy": {
   "BRENT": "waits for the 9/6-min checks",
