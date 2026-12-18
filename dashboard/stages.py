@@ -26,13 +26,22 @@ def band(conf):
     return "HIGH" if conf >= 0.80 else "MEDIUM" if conf >= 0.65 else "LEAN"
 
 
+def grade_of(pw):
+    """Call grade from the forecast's chance the called side wins, at the moment of the call (the blend is calibrated like
+    Kalshi's price: said 85% → right ~85% in research_stages.py)."""
+    return "A" if pw >= 0.85 else "B" if pw >= 0.75 else "C" if pw >= 0.65 else "D"
+
+
+DATA_N, DATA_GAP = 20, 0.03      # a market's stage goes DATA ONLY when its last 20-30 graded readings fall 3+ pts under the tested average
+
+
 class Stages:
     def __init__(self):
         self.lk = threading.Lock(); self.rows = []; self.coef = {}; self.tested = {}
-        self.feed = {}; self.whales = deque(maxlen=300); self.wseen = set(); self.cur = {}; self.sig = {}
+        self.feed = {}; self.whales = deque(maxlen=300); self.wseen = set(); self.cur = {}; self.sig = {}; self.dofl = {}; self.flipst = {}
         self.alert_topic = ""; self.push_t = {}; self.push_day = [None, 0]
         try:
-            j = json.load(open(PATH)); self.rows = j.get("rows", [])[-6000:]; self.alert_topic = j.get("alert_topic", "")
+            j = json.load(open(PATH)); self.rows = j.get("rows", [])[-6000:]; self.alert_topic = j.get("alert_topic", ""); self.dofl = j.get("dofl", {})
         except Exception: pass
         self.saved = time.time(); self.on_screen = lambda c: True
 
@@ -40,7 +49,7 @@ class Stages:
         if not force and time.time() - self.saved < 30: return
         self.saved = time.time()
         try:
-            tmp = PATH + ".tmp"; json.dump(dict(rows=self.rows[-6000:], alert_topic=self.alert_topic), open(tmp, "w")); os.replace(tmp, PATH)
+            tmp = PATH + ".tmp"; json.dump(dict(rows=self.rows[-6000:], alert_topic=self.alert_topic, dofl=self.dofl), open(tmp, "w")); os.replace(tmp, PATH)
         except Exception as e: print(f"  stages save: {e}", flush=True)
 
     def settings(self, j):
@@ -86,7 +95,8 @@ class Stages:
                 a_ = kb.get("ya") if sd == "UP" else (1 - kb["yb"]) if kb.get("yb") is not None else None
                 prev = next((r for r in reversed(mine) if r["stage"] != nm), None)
                 verdict = None if not prev else ("AFFIRMS" if prev["side"] == sd else "CHANGES")
-                r = dict(c=c, g=g, tk=tk, t1=int(t1), stage=nm, t=int(now), tl=round(tl, 2), side=sd, p=round(pp, 4), band=band(cf),
+                r = dict(c=c, g=g, tk=tk, t1=int(t1), stage=nm, t=int(now), tl=round(tl, 2), side=sd, p=round(pp, 4), band=band(cf), grade=grade_of(cf),
+                         data_only=self.dofl.get(f"{c}|{nm}"),
                          ask=round(a_, 2) if a_ is not None else None, kmid=round(km, 3), verdict=verdict, result=None,
                          value=bool(a_ is not None and cf - a_ - fee(a_) >= 0.03))
                 self.rows.append(r); mine.append(r); new.append(r)
@@ -94,8 +104,10 @@ class Stages:
         # ---- key signals for the next few minutes (bullish / bearish events + whales; no routine lines) ----
         try: self.signals(c, out, now, extra, x, km)
         except Exception: pass
+        act = self.active(c, tk, mine, p, now, extra.get("eng"))
         return dict(p=p, side=side, conf=conf, band=band(conf), stage_now=cur_stage, ask=ask, x={k: round(v, 3) for k, v in x.items()},
-                    rows=[dict(r) for r in mine], feed=self.top5(key, now), record=self.record(c), tested=self.tested.get(g))
+                    rows=[dict(r) for r in mine], feed=self.top5(key, now), record=self.record(c), tested=self.tested.get(g), active=act,
+                    data_only={nm: self.dofl.get(f"{c}|{nm}") for nm, _, _ in STAGES if self.dofl.get(f"{c}|{nm}")})
 
     def brief(self, out, extra, p, last):
         side = "UP" if p >= 0.5 else "DOWN"; parts = [f"min {int(extra.get('minute') or 0)}"]
@@ -174,6 +186,45 @@ class Stages:
         for kind, tone, txt in ev[:2]:                                    # at most 2 new lines per update: the most important first
             st["t_" + kind] = now
             self.add_feed(c, tk, now, f"{'▲ BULLISH' if tone > 0 else '▼ BEARISH'} · {txt}", "bull" if tone > 0 else "bear")
+
+    def active(self, c, tk, mine, p, now, eng=None):
+        """The call on the card (the ⏱ LAG buy if there is one, else the latest stage call that isn't data only), its grade at the
+        moment it was made, and the live FLIP RISK: the forecast's chance right now that the window ends on the other side."""
+        key = (c, tk); st = self.flipst.setdefault(key, {})
+        for k in [k for k in self.flipst if k[0] == c and k[1] != tk]: self.flipst.pop(k, None)
+        if eng and eng.get("side"):
+            if "lag_p" not in st: st["lag_p"] = p if eng["side"] == "UP" else 1 - p     # first moment the Dell sees the LAG call
+            side, src, pc = eng["side"], "LAG BUY", st["lag_p"]
+        else:
+            r = next((r for r in reversed(mine) if not r.get("data_only")), None)
+            if not r: return None
+            side, src, pc = r["side"], LABEL[r["stage"]], max(r["p"], 1 - r["p"])
+        pw = p if side == "UP" else 1 - p; flip = 1 - pw
+        hi = flip >= 0.5
+        if hi and not st.get("hi"):
+            self.add_feed(c, tk, now, f"⚠ FLIP RISK {flip * 100:.0f}% · the market now leans {'DOWN' if side == 'UP' else 'UP'} against the {side} call ({src})", "flip")
+        elif not hi and st.get("hi") and flip < 0.4:
+            self.add_feed(c, tk, now, f"✓ flip risk back down to {flip * 100:.0f}% · the market leans {side} again ({src})", "bull" if side == "UP" else "bear")
+        if hi or flip < 0.4: st["hi"] = hi
+        st.setdefault("max", flip); st["max"] = max(st["max"], flip)
+        return dict(side=side, src=src, grade=grade_of(pc), p_call=round(pc, 3), flip=round(flip, 3), flip_call=round(1 - pc, 3), flip_max=round(st["max"], 3),
+                    level="HIGH" if flip >= 0.5 else "RISING" if flip >= 0.35 else "LOW")
+
+    def review_data_only(self, c, g):
+        """Stages whose own recent record fell below their tested average go DATA ONLY for this market (still read and graded,
+        so they come back on their own once the record is back at the average)."""
+        T = self.tested.get(g) or {}; ch = []
+        for nm, _, _ in STAGES:
+            avg = (T.get(nm) or {}).get("right")
+            if not avg: continue
+            X = [r for r in self.rows if r["c"] == c and r["stage"] == nm and r.get("result") and r["t"] >= time.time() - 14 * 86400][-30:]
+            if len(X) < DATA_N: continue
+            acc = sum(r["result"] == "WIN" for r in X) / len(X); k = f"{c}|{nm}"
+            if not self.dofl.get(k) and acc < avg - DATA_GAP:
+                self.dofl[k] = f"last {len(X)} {LABEL[nm].lower()} calls {acc * 100:.0f}% right, under the tested {avg * 100:.0f}%"; ch.append(k)
+            elif self.dofl.get(k) and acc >= avg:
+                self.dofl.pop(k, None); ch.append(k)
+        return ch
 
     def top5(self, key, now):
         """The 5 lines shown: whales from the last 5 min always stay in; the rest are the newest signals."""
@@ -276,7 +327,10 @@ class Stages:
             if r["c"] != c or r.get("result"): continue
             s = by.get(r["tk"])
             if s: r["result"] = "WIN" if s["up"] == (r["side"] == "UP") else "LOSS"; ch = True
-        if ch: self.save()
+        if ch:
+            g = next((r["g"] for r in self.rows if r["c"] == c), None)
+            if g: self.review_data_only(c, g)
+            self.save()
 
     def record(self, c=None, days=14):
         cut = time.time() - days * 86400; R = [r for r in self.rows if r.get("result") and r["t"] >= cut and (c is None or r["c"] == c)]

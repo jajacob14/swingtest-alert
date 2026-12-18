@@ -170,6 +170,16 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
 .stg b{font-size:15px;letter-spacing:.02em}.stg em{display:block;font-style:normal;color:var(--grey);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stg .UP{border-color:var(--gd)}.stg .UP b{color:var(--g)}.stg .DOWN{border-color:var(--pd)}.stg .DOWN b{color:var(--p)}
 .stg .fin{box-shadow:inset 0 0 0 1px currentColor}.stg .pend b{color:var(--dim)}.stg .now{outline:1px dashed var(--a);outline-offset:1px}
+.stg .dof{border-style:dashed;opacity:.7}.stg .gr{display:inline-block;margin-left:5px;padding:0 4px;border:1px solid currentColor;font-size:10.5px;vertical-align:2px}
+#flipln{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid var(--line2);padding:5px 8px;margin:0 0 6px;font-size:11.5px}
+#flipln:empty{display:none}#flipln .lab{font-size:9.5px;letter-spacing:.16em;color:var(--dim)}
+#flipln .fb{flex:1 1 90px;min-width:70px;height:6px;background:#0d2418;position:relative}#flipln .fb i{position:absolute;left:0;top:0;bottom:0;background:var(--g)}
+#flipln .fb s{position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--grey)}
+#flipln b{font-size:15px}#flipln.RISING{border-color:var(--a)}#flipln.RISING b,#flipln.RISING .fb i{color:var(--a);background:var(--a)}#flipln.RISING b{background:none}
+#flipln.HIGH{border:2px solid var(--p);background:#1c0710;animation:fpulse 1.4s ease-in-out infinite}#flipln.HIGH b{color:var(--p)}#flipln.HIGH .fb i{background:var(--p)}
+#flipln .al{color:var(--p);font-weight:700;letter-spacing:.06em}
+@keyframes fpulse{0%,100%{box-shadow:0 0 0 rgba(255,46,110,0)}50%{box-shadow:0 0 18px rgba(255,46,110,.45)}}
+.sfeed li.flip{color:var(--p);font-weight:700}
 .sfeed{border:1px solid var(--line2);background:#040d08;margin-top:6px}
 .sfeed .h{display:flex;justify-content:space-between;gap:8px;padding:4px 8px;border-bottom:1px solid var(--line);font-size:9.5px;letter-spacing:.16em;color:var(--dim)}
 .sfeed ul{list-style:none;margin:0;padding:2px 8px 4px;font-size:11.5px;line-height:1.4}
@@ -203,6 +213,7 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
         <div class="round">ROUND <b id="tk">—</b> · MINUTE <b id="minute">—</b> / 15</div>
         <div class="word STAY" id="word">NO CALL<br>YET</div>
         <div class="stg" id="stg"></div>
+        <div id="flipln"></div>
         <div class="chips" id="chips"></div>
         <div class="mins" id="mins"></div>
         <div class="mlab"><span>MIN 1</span><span id="mlabw">ENGINE CALL WINDOW</span><span>MIN 15 · CLOSE</span></div>
@@ -611,7 +622,7 @@ function render(s) {
   const ra = logSrc === "E" ? {w: ER.aw, l: ER.al} : s.record_all;
   $("rec").innerHTML = `<span class="up">W ${rc.w}</span> · <span class="dn">L ${rc.l}</span>` + (n ? ` · ${(rc.w / n * 100).toFixed(0)}%` : "") + (ra ? ` <span class="dim">· all ${group === "crypto" ? "coins" : "markets"} ${ra.w}-${ra.l} (12 h)</span>` : "");
   $("lgE").className = logSrc === "E" ? "on" : ""; $("lgB").className = logSrc === "B" ? "on" : "";
-  const CL = logSrc === "E" ? (s.eng_calls || []).map(x => Object.assign({}, x, {branch: x.branch})) : (s.calls || []);
+  const CL = logSrc === "E" ? (s.eng_calls || []).map(x => Object.assign({}, x, {branch: x.branch + (x.grade ? " · grade " + x.grade : "")})) : (s.calls || []);
   $("calls").innerHTML = CL.map(x => {
     const rd = fmtT(x.t1 - 900) + "–" + fmtT(x.t1);
     const tp = x.peak != null && x.peak >= .9;
@@ -671,18 +682,31 @@ function clock() {
 const SLAB = {OPENING: "OPENING", CHECKIN: "CHECK-IN", FINAL: "FINAL"}, SAT = {OPENING: 13, CHECKIN: 10, FINAL: 5};
 function stageUI(s, closed, w) {
   const SG = s.stages, SR = {}; ((SG && SG.rows) || []).forEach(r => SR[r.stage] = r);
-  const latest = SR.FINAL || SR.CHECKIN || SR.OPENING;
+  const latest = [SR.FINAL, SR.CHECKIN, SR.OPENING].find(r => r && !r.data_only);
   if (!closed && SG) {
     if (latest) { w.className = "word " + latest.side; w.innerHTML = latest.side; }
     else { w.className = "word L" + SG.side; w.innerHTML = SG.side; }
   }
   const T = s.tl;
   const cell = nm => { const r = SR[nm], at = SAT[nm], lab = SLAB[nm];
-    if (r) { const cf = Math.max(r.p, 1 - r.p);
-      return `<div class="${r.side}${nm === "FINAL" ? " fin" : ""}"><i>${nm === "FINAL" ? "🔒 " : ""}${lab} · ${at}m</i><b>${r.side === "UP" ? "▲" : "▼"} ${r.side} ${(cf * 100).toFixed(0)}%</b><em>${esc(r.band)}${r.verdict ? " · " + esc(r.verdict) : ""}${r.ask != null ? " · ask " + c0(r.ask) : ""}${r.value ? " · value" : ""}</em></div>`; }
+    if (r) { const cf = Math.max(r.p, 1 - r.p), gr = r.grade || (cf >= .85 ? "A" : cf >= .75 ? "B" : cf >= .65 ? "C" : "D");
+      if (r.data_only) return `<div class="${r.side} dof"><i>${lab} · ${at}m · DATA ONLY</i><b>${r.side === "UP" ? "▲" : "▼"} ${(cf * 100).toFixed(0)}%</b><em title="${esc(r.data_only)}">not a call · ${esc(r.data_only)}</em></div>`;
+      return `<div class="${r.side}${nm === "FINAL" ? " fin" : ""}"><i>${nm === "FINAL" ? "🔒 " : ""}${lab} · ${at}m</i><b>${r.side === "UP" ? "▲" : "▼"} ${r.side} ${(cf * 100).toFixed(0)}%<span class="gr">${gr}</span></b><em>${esc(r.band)}${r.verdict ? " · " + esc(r.verdict) : ""}${r.ask != null ? " · ask " + c0(r.ask) : ""}${r.value ? " · value" : ""}</em></div>`; }
+    const dof = SG && SG.data_only && SG.data_only[nm];
+    if (dof) return `<div class="pend dof"><i>${lab} · ${at}m · DATA ONLY</i><b>—</b><em title="${esc(dof)}">${esc(dof)}</em></div>`;
     const pend = T == null || T > at, live = SG && SG.stage_now === nm;
     return `<div class="pend${live ? " now" : ""}"><i>${lab} · ${at}m left</i><b>${pend ? (live && SG ? (SG.side === "UP" ? "▲ " : "▼ ") + (SG.conf * 100).toFixed(0) + "%" : "—") : "missed"}</b><em>${pend ? (T != null ? "in " + Math.max(0, T - at).toFixed(1) + " min" + (live ? " · leaning now" : "") : "") : "the Dell wasn't running then"}</em></div>`; };
   $("stg").innerHTML = SG && !closed ? cell("OPENING") + cell("CHECKIN") + cell("FINAL") : "";
+  const A = SG && !closed && SG.active, fl = $("flipln");
+  if (A) {
+    const fr = A.flip * 100, d = (A.flip - A.flip_call) * 100;
+    fl.className = A.level;
+    fl.innerHTML = `<span class="lab">CALL</span><span class="${A.side === "UP" ? "up" : "dn"}">${A.side === "UP" ? "▲" : "▼"} ${esc(A.side)}</span><span class="dim">${esc(A.src)}</span>` +
+      `<span class="lab">GRADE</span><b style="font-size:14px">${esc(A.grade)}</b><span class="dim">${(A.p_call * 100).toFixed(0)}% at the call</span>` +
+      `<span class="lab">FLIP RISK</span><b>${fr.toFixed(0)}%</b><span class="dim">${Math.abs(d) >= 1 ? (d > 0 ? "▲ +" : "▼ ") + d.toFixed(0) + " since the call" : "same as at the call"}</span>` +
+      `<span class="fb"><i style="width:${Math.min(100, fr).toFixed(0)}%"></i><s style="left:50%"></s></span>` +
+      (A.level === "HIGH" ? `<span class="al">⚠ FLIP RISK HIGH · the market now leans ${A.side === "UP" ? "DOWN" : "UP"}</span>` : A.level === "RISING" ? `<span style="color:var(--a)">flip risk rising</span>` : "");
+  } else fl.innerHTML = "";
   const fd = (SG && SG.feed) || [];
   $("sfeed").innerHTML = fd.length ? fd.slice(0, 5).map(x => `<li class="${esc(x.kind)}"><time>${fmtT(x.t)}</time>${esc(x.txt)}</li>`).join("") : `<li class="dim">${closed ? "no open window" : SG ? "no strong signals yet this window · whales, sharp moves, level breaks and TradingView flips show here" : "waiting for Kalshi's price…"}</li>`;
   $("sfeedn").textContent = SG ? `forecast now ${SG.side} ${(SG.conf * 100).toFixed(0)}% · ${SG.band}` : "";

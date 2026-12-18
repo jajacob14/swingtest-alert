@@ -2292,6 +2292,7 @@ def live_bounces(L_, now):
         p, up, ask, tl = r
         L_.bnc.append(dict(t=now, c=c, tk=tk, up=up, px=round(ask, 2), p=round(p, 3), t1=t1))
         out.append(f"🎯 {c} {'UP' if up else 'DOWN'} ≤{cents(ask)} · hold to the {et(t1)} close · pays $1 if it comes back ({1 / max(ask, .01):.0f}×)")
+    if out and _BNC.get("watch"): return              # watch-only (user, 2026-12-18): picks still logged and graded, no push
     if out:
         notify("🎯 BOUNCE " + ", ".join(o.split(" · ")[0][2:] for o in out), "\n".join(out) +
                "\nRare deep-bounce setup (the model's top 1%). On unseen days these won ~1 in 4-5 at ~15¢ → about +30-90% per $ "

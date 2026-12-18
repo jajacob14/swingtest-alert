@@ -5,8 +5,9 @@
 2. Skipped calls are graded too: every time a gate blocks a call the rule would otherwise make, the Dell logs it ("shadow")
    and grades it at the close. A gate whose skipped calls keep WINNING (last 20+, > +5%/$) is turned off; it comes back on
    when the calls it would have blocked lose again (< 0).
-3. Coin record: a coin whose own last 12 graded Dell calls lost more than 10%/$ is paused (its would-be calls are still
-   graded as shadows); it resumes when the last 12 are back at ≥ 0.
+3. Coin record (user, 2026-12-18: "data only for anything that drops below our normal"): a coin whose own last 12 graded
+   Dell calls are losing money (below break-even, the LAG rule's normal is clearly positive) goes DATA ONLY; its would-be
+   calls are still graded as shadows, and it comes back once the last 12 (calls + would-be calls) make ≥ +5%/$.
 4. Break forecast: every minute the Dell logs its support/resistance forecast and checks it 6 minutes later; once it has
    400+ of its own checks, the correction is re-fitted hourly (pulled toward the research fit, so it moves gradually)."""
 import json, math, os, re, threading, time
@@ -104,10 +105,10 @@ class Learn:
             rows = sorted([x for x in C_ if x["c"] == c] + [x for x in G if x["c"] == c and x["gates"] == ["COIN RECORD"]], key=lambda x: x["t1"])[-12:]
             if not rows: continue
             r = roi(rows); w = sum(x["result"] == "WIN" for x in rows); self.coin_rec[c] = dict(n=len(rows), w=w, roi=r)
-            if c not in self.paused and len(rows) >= 12 and r < -0.10:
-                self.paused[c] = f"its last {len(rows)} Dell calls went {w}-{len(rows) - w} ({r * 100:+.0f}%/$): paused until they recover (would-be calls still graded)"
-                changed.append(f"paused {c}: last {len(rows)} calls {w}-{len(rows) - w}, {r * 100:+.0f}%/$")
-            elif c in self.paused and len(rows) >= 12 and r >= 0:
+            if c not in self.paused and len(rows) >= 12 and r < 0:
+                self.paused[c] = f"last {len(rows)} calls went {w}-{len(rows) - w} ({r * 100:+.0f}%/$), below its normal: data only until they recover (would-be calls still graded)"
+                changed.append(f"data only {c}: last {len(rows)} calls {w}-{len(rows) - w}, {r * 100:+.0f}%/$")
+            elif c in self.paused and len(rows) >= 12 and r >= 0.05:
                 self.paused.pop(c); changed.append(f"resumed {c}: last {len(rows)} (calls + would-be calls) back to {r * 100:+.0f}%/$")
         for t in changed: self.note(t)
         self.tags = {}

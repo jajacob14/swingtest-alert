@@ -21,7 +21,7 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-16.10 · KEY SIGNALS box: whales $5K+ and bullish/bearish signals for the next few min · 🐋 whale tiers from backtests (position-altering / confirms / against) · alerts only for the market on screen · 3-stage calls on every market (opening 13m · check-in 10m · 🔒 final 5m) · 2-min live feed · 🐋 whale alerts"
+VERSION = "2026-12-18.1 · call grade + live FLIP RISK line · below-normal markets go DATA ONLY · KEY SIGNALS box: whales $5K+ and bullish/bearish signals for the next few min · 🐋 whale tiers from backtests (position-altering / confirms / against) · alerts only for the market on screen · 3-stage calls on every market (opening 13m · check-in 10m · 🔒 final 5m) · 2-min live feed · 🐋 whale alerts"
 import engine as EN
 import dellmodel as DM
 import learn as LN                                               # the Dell learning from its own results (learn.json)
@@ -1180,6 +1180,11 @@ def run_engine(c, out, now, comm, age):
         if old: st["call"] = dict(side=old["side"], branch=old["branch"], tl=old["tl"], ask=old["ask"], k=None, fair=None, tier=old.get("tier"))
     if "call" not in st and GROUP[c] == "crypto":                # the phone bot's ⭐ ⏱ LAG call (same tested rule, checked every minute)
         bc = next((y for y in CALLS.get(c, []) if y["t1"] == key[1] and y["branch"] == "model+lag" and y.get("ask")), None)
+        if bc and x.get("coin_pause"):                          # coin below its normal: data only; the bot's call is graded as a would-be call
+            if not st.get("pause_logged"):
+                st["pause_logged"] = True; LEARN.shadow(c, key[1], m.get("tk"), bc["side"], bc["ask"], ["COIN RECORD"])
+                ev(c, None, now, f"⏸ phone bot called {bc['side']} at {bc['ask'] * 100:.0f}¢; {c} is DATA ONLY (below its normal), so the Dell only grades it", t1=key[1])
+            bc = None
         if bc and (st.get("tv_skip") or (EP[GROUP[c]].get("tv_gate") and bc["side"] == "DOWN" and x.get("tv1") is not None and x["tv1"] >= 0.5)):
             if not st.get("tv_skip"):                            # the Dell's own rule is stricter than the phone's: TradingView 1m STRONG BUY = no call
                 st["tv_skip"] = True; ev(c, None, now, f"📺 phone bot called {bc['side']} at {bc['ask'] * 100:.0f}¢; the Dell skipped it: TradingView 1m STRONG BUY ({x['tv1']:+.2f})", t1=key[1])
@@ -1194,6 +1199,8 @@ def run_engine(c, out, now, comm, age):
     if "call" not in st and c not in CALL_MKTS:                 # sunset market: no new calls (a call already made would still be held above)
         o = dict(side=None, why=SUNSET_WHY, gates=[], off=True); ENG_OUT[key] = (now, o); return o
     o = EN.step(x, EP[GROUP[c]], st)
+    if x.get("coin_pause") and not o.get("side"):              # below its normal: shown as DATA ONLY until its record recovers
+        o = dict(o, off=True, why=f"DATA ONLY · {c} " + x["coin_pause"])
     if o.get("blocked") and o.get("branch") == "LAG" and o.get("lean") and not o.get("side"):   # a call the rule would make, blocked: graded anyway
         sd = o["lean"]; ask_ = kb.get("ya") if sd == "UP" else (1 - kb["yb"] if kb.get("yb") is not None else None)
         if ask_: LEARN.shadow(c, int(m["t1"]), m.get("tk"), sd, round(ask_, 2), [b.split(":")[0] for b in o["blocked"]])
@@ -1233,7 +1240,12 @@ def stage_step(c, out, now):
         g = GROUP[c]
         allt = list(S[c]["trades"]); tr = [x for x in allt[-6000:] if now - x[0] <= 300]
         STG.whale_scan(c, g, out, now, minute_vol(c, allt, now), fnum, tr)
-        out["stages"] = STG.step(c, g, out, now, list(S[c]["kh"]), dict(minute=out.get("minute"), fnum=fnum))
+        V = out.get("verdict") or {}
+        out["stages"] = STG.step(c, g, out, now, list(S[c]["kh"]), dict(minute=out.get("minute"), fnum=fnum, eng=dict(side=V["side"]) if V.get("side") else None))
+        A = (out["stages"] or {}).get("active")
+        if A and A["src"] == "LAG BUY" and out.get("t1"):           # the LAG call's grade, kept in its call log row
+            for xx in ENG_CALLS:
+                if xx["c"] == c and xx["t1"] == int(out["t1"]) and not xx.get("grade"): xx["grade"] = A["grade"]; eng_save()
     except Exception as e:
         out["stages"] = None; S[c]["err"] = f"stages: {type(e).__name__}: {str(e)[:80]}"
 
