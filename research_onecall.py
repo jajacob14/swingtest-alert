@@ -114,4 +114,17 @@ P("── best by accuracy with coverage ≥ 30%")
 Q = R[(R["cov"] >= 0.3) & (R.rightB >= R.right - 0.01)].sort_values("right", ascending=False).head(8)
 for _, r in Q.iterrows():
     P(f"  E{int(r.E)} C{r.C:.2f} k{int(r.k)}: cov {r['cov']:.0%} right {r.right:.1%} (older {r.rightB:.1%}) at {r.m:.1f} min left · later swung {r.flip:.1%} · {r.roi:+.1%}/$ (older {r.roiB:+.1%})")
+# ---- settings for the Dell: buckets fit on ALL days, plus the chosen rule's tested numbers on both halves ----
+import json
+CH = dict(E=9, C=0.85, k=1)
+a, b = run(new, **CH), run(old, **CH); A_, B_ = a[a.call], b[b.call]
+names = ["lmid"] + (["z"] if HAS else []) + ["dmid1", "dmid5", "ofi3", "whale"]
+COEF = {}
+for lo, hi in BK:
+    tr = kd[(kd.m >= lo) & (kd.m <= hi)]
+    if len(tr) >= 300: COEF[f"{lo}-{hi}"] = dict(names=names, w=[round(float(v), 4) for v in fit(F(tr), tr.up.values.astype(float))])
+P("\nONECALL_JSON " + json.dumps(dict(profile=K.PROFILE, days=len(days), rule=CH, coef=COEF,
+    tested=dict(right=round(float(A_.right.mean()), 3), right_older=round(float(B_.right.mean()), 3), cov=round(len(A_) / len(a), 3),
+                min_left=round(float(A_.m.mean()), 1), swung=round(float(A_.flip.mean()), 3),
+                switch_before=round(float(sw.mean()), 3)))))
 P("ONECALL DONE")
