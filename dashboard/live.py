@@ -1121,7 +1121,7 @@ def apply_settings(j):
         if (j.get(g) or {}).get("params"): EP[g] = EN.load(g, j); EP[g]["off_gates"] = tuple(LEARN.off)
     ENG_INFO.clear(); ENG_INFO.update(j)
     cm = (j.get("crypto") or {}).get("call_mkts")
-    if cm: CALL_MKTS = tuple(cm)
+    if cm is not None: CALL_MKTS = tuple(cm)                        # [] = LAG buys data only on every market
     STG.settings(j)
     lc = (j.get("crypto") or {}).get("lvl_cal")
     if lc: LVL_CAL.update(lc)
@@ -1146,6 +1146,8 @@ def learn_loop():
             LEARN.save(); STG.save()
         except Exception as e: print(f"  learn loop: {e}", flush=True)
         time.sleep(60)
+LAG_OFF_WHY = ("⏱ LAG buys are DATA ONLY on every market (user, 2026-12-18): live since 12-14 they went 54-55% right at ~53¢, about "
+               "break-even, well under the 68% they tested at. The steady one-per-window call above is the Dell's call now.")
 SUNSET_WHY = ("Calls off on this market: in the per-coin test the Dell's LAG rule didn't hold up here (HYPE +2%/$ with a losing older half, "
               "NEAR −7%/$, commodities +3%/$ with a losing older half). Live data only until a rule passes testing.")
 
@@ -1197,7 +1199,7 @@ def run_engine(c, out, now, comm, age):
                                       minute=int(max(1, min(15, 15 - tl_ + 1))), t=int(bc["t"]), result=None, src="bot"))
             eng_save(); ev(c, None, now, f"🧭 took the bot's ⭐ LAG call: {bc['side']} at {bc['ask'] * 100:.0f}¢", t1=key[1])
     if "call" not in st and c not in CALL_MKTS:                 # sunset market: no new calls (a call already made would still be held above)
-        o = dict(side=None, why=SUNSET_WHY, gates=[], off=True); ENG_OUT[key] = (now, o); return o
+        o = dict(side=None, why=SUNSET_WHY if CALL_MKTS else LAG_OFF_WHY, gates=[], off=True); ENG_OUT[key] = (now, o); return o
     o = EN.step(x, EP[GROUP[c]], st)
     if x.get("coin_pause") and not o.get("side"):              # below its normal: shown as DATA ONLY until its record recovers
         o = dict(o, off=True, why=f"DATA ONLY · {c} " + x["coin_pause"])

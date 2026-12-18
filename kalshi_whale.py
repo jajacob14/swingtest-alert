@@ -1772,6 +1772,10 @@ LAG_REC = " · tested 6 days: 68% right at ~53¢, +25%/$"
 # IS the ⏱ lag rule above. The 90%-bar model call was ~93% right but lost ~1%/$ after fees, so it no longer calls (its
 # leans still show as 👀/🙈). A lag call is final: no 🚨/⚠️ trouble pushes, it stays on every sheet as 🔒 to the close.
 CALL_MODE = os.getenv("KW_CALL_MODE", "lag" if CRYPTO else "model")
+# 2026-12-18 (user: "switch to data only for anything that drops below our normal" → yes for the ⭐ LAG calls): live since the
+# switch they went 54-55% at ~53¢ (about break-even, vs 68% tested), so crypto ⭐ LAG calls are WATCH-ONLY: the rule still
+# runs and every would-be call is graded at the close (gshadow), but nothing is pushed as a ⭐ call. KW_CALL_WATCH=0 restores them.
+CALL_WATCH = CRYPTO and os.getenv("KW_CALL_WATCH", "1") == "1"
 
 
 def lag_tag(p, up, px, tl):
@@ -2183,7 +2187,7 @@ def hold_txt(c, f, mid, tl):
 
 def gated_txt(sh, p, mid=None, tl=None, c=None):
     """Don't-buy line's 🧪: the setup's record if it tested under the bar, else how often this lean (price, time left) won."""
-    if sh.get("gated") == "guard" and not sh.get("first"): return sh.get("gated_why", "")
+    if sh.get("gated") in ("guard", "watch") and not sh.get("first"): return sh.get("gated_why", "")
     if sh.get("gated") and max(p, 1 - p) >= CALL_T and not sh.get("first"): return tested(sh.get("gated"), sh.get("gated_why", ", under the bar"))
     m = mid if mid is not None else p; px = m if p >= 0.5 else 1 - m; r = lean_rec(c or sh.get("c"), tl, px)
     if not r or r[1] < 20: return ""
@@ -2584,6 +2588,9 @@ def note_call(sh, p, tl, mid=None, dm1=0.0, px=None, sr=None):
         ps = p if up else 1 - p
         if (("UP" if up else "DOWN") in LAG_SIDES and ps - px >= LAG_MIN and LAG_PX[0] <= px <= LAG_PX[1]
                 and LAG_WIN[0] <= tl <= LAG_WIN[1]):
+            if CALL_WATCH:                                                 # watch-only: graded as a would-be call, never pushed
+                sh.setdefault("gshadow", dict(up=bool(up), ps=round(ps, 3), ms=round(max(m, 1 - m), 3), px=round(px, 3), tl=round(tl), said=None, bar=LAG_MIN))
+                sh["gated"], sh["gated_why"] = "watch", ", ⏱ LAG calls are watch-only (below their normal)"; return None
             sh["first"] = dict(up=bool(up), ps=round(ps, 3), tl=round(tl), setup=None, t=time.time(), bar=LAG_MIN, ms=round(max(m, 1 - m), 3),
                                px=round(px, 3), best=round(px, 3), lag=True)
             sh.pop("gated", None); sh.pop("gated_why", None); return "new"

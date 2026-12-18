@@ -77,15 +77,7 @@
    "result": "LAG DOWN calls (≥5¢, 4-8 min, 40-70¢) with price inside an unfilled 5-min bearish gap: crypto9 30 calls 43% right -24%/$, crypto 15 calls 33% -41%/$; all others ~+17%/$. Provisional: 6 days, overlapping coins. Other patterns (gaps, wick closes, candle runs, EMA) did not beat Kalshi's price on 79-100 days and are shown as info only."
   },
   "tv_test": "research_tv.py (2026-12-16; TradingView's rating rebuilt from Binance candles, corr 0.93 with TradingView live; LAG calls 12-09 → 12-14): TradingView 1m STRONG BUY → LAG DOWN won 41.7% (48, −24%/$; older −44%, newer −6%) on the 9-coin model and 47.8% (23, −14%; −23% / −5%) on the 5-coin model, so no call. 1m STRONG SELL won 82.7% (52, +43%/$) and 100% (24, +68%/$), 1m oscillators SELL 86% (66, +50%) and 94% (32, +62%), both halves → shown as 📺 confirmed. After the skip: ~70% right, ~+20%/$ (was 66.5%, +15.4%). 8 days only; re-check weekly.",
-  "call_mkts": [
-   "BTC",
-   "ETH",
-   "SOL",
-   "XRP",
-   "DOGE",
-   "BNB",
-   "ZEC"
-  ],
+  "call_mkts": [],
   "lvl_cal": {
    "touch": {
     "a": -0.09,
@@ -96,7 +88,8 @@
     "b": 0.57
    }
   },
-  "lvl_test": "research_levels.py (2026-12-16; levels = 1m/5m swings + boxes, the dashboard's code; LAG calls 12-09 → 12-15): price above the target with support in between → DOWN won 45.7% (46, −19%/$) on the 9-coin model and 44.4% (18, −22%/$) on the 5-coin model (mostly newer days) → no call (the Dell grades the calls this skips and turns the gate off if they would have won). Clear path down: 74.3% (35, +47%) / 57.9% (19, +21%), both halves. Resistance overhead < 25% break chance: 72.9% (59, +25%) / 69.0% (29, +17%), both halves → 📐 confirm. Break forecast: raw random-walk chance overstates 1-min-close breaks (said 70%, 49% happened); corrected p' = σ(−0.69 + 0.57·logit p), Brier 0.246 → 0.209 (133k level-minutes)."
+  "lvl_test": "research_levels.py (2026-12-16; levels = 1m/5m swings + boxes, the dashboard's code; LAG calls 12-09 → 12-15): price above the target with support in between → DOWN won 45.7% (46, −19%/$) on the 9-coin model and 44.4% (18, −22%/$) on the 5-coin model (mostly newer days) → no call (the Dell grades the calls this skips and turns the gate off if they would have won). Clear path down: 74.3% (35, +47%) / 57.9% (19, +21%), both halves. Resistance overhead < 25% break chance: 72.9% (59, +25%) / 69.0% (29, +17%), both halves → 📐 confirm. Break forecast: raw random-walk chance overstates 1-min-close breaks (said 70%, 49% happened); corrected p' = σ(−0.69 + 0.57·logit p), Brier 0.246 → 0.209 (133k level-minutes).",
+  "call_mkts_note": "2026-12-18: [] = LAG buys data only everywhere (live 54-55% at ~53¢, below the tested 68%); before: BTC ETH SOL XRP DOGE BNB ZEC"
  },
  "commodity": {
   "params": {
