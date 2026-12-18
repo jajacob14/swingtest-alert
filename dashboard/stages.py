@@ -1,9 +1,12 @@
-"""Dell staged calls, the 2-minute live feed and whale alerts (every market, crypto + commodities).
+"""Dell calls, the KEY SIGNALS box and whale alerts (every market, crypto + commodities).
 
-Each 15-min window gets three readings, each recorded once and never edited afterwards:
-  OPENING  at minute 2  (13 min left): the early call, with its confidence
-  CHECK-IN at 10 min left           : AFFIRMS or CHANGES the opening
-  FINAL    at 5 min left            : 🔒 locked to the close
+ONE call per 15-min window (user 2026-12-18: "the calls don't need to come immediately ... I really don't like when it
+switches back and forth"). Until the call the page shows WAITING with no side. The call is made the first time, from 9 min
+left down to 3 min left, that the forecast holds the same side at >= 85% for 2 minute-readings in a row (research_onecall.py:
+right 93.5% crypto / 92.4% commodities on unseen days, a call in ~64% of windows, ~6.4 min left, the forecast later swung
+against it in 3-4% of windows; the old opening/check-in/final readings switched sides in 40% of windows). The call is
+recorded once, never edited, graded at the close; windows where it never fires show NO CALL.
+(Older rows from the 3-stage version, OPENING / CHECKIN / FINAL, stay in the history.)
 The forecast is a logistic blend fitted in research_stages.py (Kalshi's price + spot vs target + Kalshi momentum and flow +
 whale flow), per stage and per market group; until those numbers arrive it is Kalshi's price alone. Every reading is graded
 at the close and kept in stage_calls.json, so the page shows the Dell's own record per stage and confidence band.
@@ -16,7 +19,9 @@ import requests
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = os.path.join(HERE, "stage_calls.json")
 STAGES = (("OPENING", 13.0, 11.5), ("CHECKIN", 10.0, 8.5), ("FINAL", 5.0, 3.5))    # (name, take at tl <=, too late below)
-LABEL = {"OPENING": "OPENING", "CHECKIN": "CHECK-IN", "FINAL": "FINAL"}
+LABEL = {"OPENING": "OPENING", "CHECKIN": "CHECK-IN", "FINAL": "FINAL", "CALL": "CALL"}
+ONE = dict(E=9, C=0.85, k=1, last=3)          # earliest min left · confidence needed · k+1 minute-readings in a row · no call below this
+BUCKETS = ((11, 14), (8, 10), (5, 7), (3, 4))
 FEED_EVERY = 2.0                                                                  # minutes
 fee = lambda a: math.ceil(round(7 * min(max(a, .01), .99) * (1 - min(max(a, .01), .99)), 6)) / 100
 lgt = lambda p: math.log(min(max(p, 1e-3), 1 - 1e-3) / (1 - min(max(p, 1e-3), 1 - 1e-3)))
@@ -37,7 +42,7 @@ DATA_N, DATA_GAP = 20, 0.03      # a market's stage goes DATA ONLY when its last
 
 class Stages:
     def __init__(self):
-        self.lk = threading.Lock(); self.rows = []; self.coef = {}; self.tested = {}
+        self.lk = threading.Lock(); self.rows = []; self.coef = {}; self.tested = {}; self.one_coef = {}; self.one = dict(ONE); self.trk = {}
         self.feed = {}; self.whales = deque(maxlen=300); self.wseen = set(); self.cur = {}; self.sig = {}; self.dofl = {}; self.flipst = {}
         self.alert_topic = ""; self.push_t = {}; self.push_day = [None, 0]
         try:
@@ -56,6 +61,8 @@ class Stages:
         st = (j or {}).get("stages") or {}
         if st.get("coef"): self.coef = st["coef"]
         if st.get("tested"): self.tested = st["tested"]
+        if st.get("one_coef"): self.one_coef = st["one_coef"]
+        if st.get("one"): self.one = dict(ONE, **{k: v for k, v in st["one"].items() if k in ONE})
         wh = (j or {}).get("whales")
         if wh:
             self.WH = dict(self.WH, **{k: v for k, v in wh.items() if k != "kalshi"})
@@ -68,6 +75,40 @@ class Stages:
         if not cf: return 1 / (1 + math.exp(-x["lmid"]))
         w = cf["w"]; v = w[0] + sum(wi * float(x.get(n) or 0.0) for wi, n in zip(w[1:], cf["names"]))
         return 1 / (1 + math.exp(-max(min(v, 30), -30)))
+
+    def forecast_one(self, g, tl, x):
+        """The per-minute forecast the one-call rule was tested on (fit per time bucket); falls back to the stage blends."""
+        m = int(round(tl)); cb = self.one_coef.get(g) or {}
+        for lo, hi in BUCKETS:
+            if lo <= m <= hi and cb.get(f"{lo}-{hi}"):
+                cf = cb[f"{lo}-{hi}"]; w = cf["w"]; v = w[0] + sum(wi * float(x.get(n) or 0.0) for wi, n in zip(w[1:], cf["names"]))
+                return 1 / (1 + math.exp(-max(min(v, 30), -30)))
+        return self.forecast(g, "OPENING" if tl > 10 else "CHECKIN" if tl > 5 else "FINAL", x)
+
+    def one_call(self, c, g, tk, t1, tl, now, p, km, kb, mine):
+        """Feed this second's forecast to the per-minute tracker; returns (the new CALL row or None, status for the page)."""
+        O = self.one; key = (c, tk); m = int(round(tl))
+        for k in [k for k in self.trk if k[0] == c and k[1] != tk]: self.trk.pop(k, None)
+        T = self.trk.setdefault(key, dict(m=None, p=None, side=None, n=0))
+        done = next((r for r in mine if r["stage"] == "CALL"), None); row = None
+        if T["m"] is not None and m != T["m"] and T["p"] is not None and not done:
+            pm, pp = T["m"], T["p"]; sd = pp >= 0.5; cf = max(pp, 1 - pp)            # the minute-reading that just closed
+            if cf >= O["C"]: T["n"] = T["n"] + 1 if T["side"] == sd else 1; T["side"] = sd
+            else: T["side"], T["n"] = None, 0
+            if O["last"] <= pm <= O["E"] and T["n"] >= O["k"] + 1 and tl >= O["last"] - 0.6:
+                side = "UP" if sd else "DOWN"
+                a_ = kb.get("ya") if side == "UP" else (1 - kb["yb"]) if kb.get("yb") is not None else None
+                row = dict(c=c, g=g, tk=tk, t1=int(t1), stage="CALL", t=int(now), tl=round(tl, 2), side=side, p=round(pp, 4), band=band(cf), grade=grade_of(cf),
+                           data_only=self.dofl.get(f"{c}|CALL"), ask=round(a_, 2) if a_ is not None else None, kmid=round(km, 3), verdict=None, result=None,
+                           value=bool(a_ is not None and cf - a_ - fee(a_) >= 0.03), held=T["n"])
+                done = row
+        T["m"], T["p"] = m, p
+        cf = max(p, 1 - p)
+        if done: st = "CALLED"
+        elif tl < O["last"] - 0.5: st = "NO CALL"
+        else: st = "WAITING"
+        return row, dict(state=st, conf=round(cf, 3), need=O["C"], held=T["n"] if T["side"] is not None else 0, of=O["k"] + 1,
+                         E=O["E"], last=O["last"], opens_in=round(max(0.0, tl - (O["E"] + 0.5)), 1))
 
     # ---------- the per-market step (called for every market every few seconds) ----------
     def step(self, c, g, out, now, kh, extra):
@@ -82,32 +123,22 @@ class Stages:
         wsum = sum((w["usd"] if w["side"] == "UP" else -w["usd"]) for w in (out.get("kwhales") or []) if w["t"] >= t1 - 900)
         x = dict(lmid=lgt(km), z=max(min(out["z"], 6), -6) if out.get("z") is not None and g == "crypto" else 0.0,
                  dmid1=ago(60), dmid5=ago(300), ofi3=(yu - nu) / (yu + nu + 1), whale=math.copysign(math.log1p(abs(wsum)), wsum) / 5 if wsum else 0.0)
-        cur_stage = "OPENING" if tl > 10 else "CHECKIN" if tl > 5 else "FINAL"
-        p = self.forecast(g, cur_stage, x); side = "UP" if p >= 0.5 else "DOWN"; conf = max(p, 1 - p)
+        cur_stage = "CALL"
+        p = self.forecast_one(g, tl, x); side = "UP" if p >= 0.5 else "DOWN"; conf = max(p, 1 - p)
         ask = (kb.get("ya") if side == "UP" else (1 - kb["yb"]) if kb.get("yb") is not None else None)
         key = (c, tk); mine = [r for r in self.rows[-400:] if r["c"] == c and r["tk"] == tk]
         new = []
         with self.lk:
-            for nm, at, late in STAGES:
-                if tl > at or any(r["stage"] == nm for r in mine): continue
-                if tl < late: continue                                             # the Dell wasn't running then: no back-dated reading
-                pp = self.forecast(g, nm, x); sd = "UP" if pp >= 0.5 else "DOWN"; cf = max(pp, 1 - pp)
-                a_ = kb.get("ya") if sd == "UP" else (1 - kb["yb"]) if kb.get("yb") is not None else None
-                prev = next((r for r in reversed(mine) if r["stage"] != nm), None)
-                verdict = None if not prev else ("AFFIRMS" if prev["side"] == sd else "CHANGES")
-                r = dict(c=c, g=g, tk=tk, t1=int(t1), stage=nm, t=int(now), tl=round(tl, 2), side=sd, p=round(pp, 4), band=band(cf), grade=grade_of(cf),
-                         data_only=self.dofl.get(f"{c}|{nm}"),
-                         ask=round(a_, 2) if a_ is not None else None, kmid=round(km, 3), verdict=verdict, result=None,
-                         value=bool(a_ is not None and cf - a_ - fee(a_) >= 0.03))
-                self.rows.append(r); mine.append(r); new.append(r)
+            row, one = self.one_call(c, g, tk, t1, tl, now, p, km, kb, mine)
+            if row: self.rows.append(row); mine.append(row); new.append(row)
         if new: self.save(force=True)
         # ---- key signals for the next few minutes (bullish / bearish events + whales; no routine lines) ----
         try: self.signals(c, out, now, extra, x, km)
         except Exception: pass
         act = self.active(c, tk, mine, p, now, extra.get("eng"))
-        return dict(p=p, side=side, conf=conf, band=band(conf), stage_now=cur_stage, ask=ask, x={k: round(v, 3) for k, v in x.items()},
-                    rows=[dict(r) for r in mine], feed=self.top5(key, now), record=self.record(c), tested=self.tested.get(g), active=act,
-                    data_only={nm: self.dofl.get(f"{c}|{nm}") for nm, _, _ in STAGES if self.dofl.get(f"{c}|{nm}")})
+        return dict(p=p, conf=conf, band=band(conf), stage_now=cur_stage, x={k: round(v, 3) for k, v in x.items()}, one=one,
+                    rows=[dict(r) for r in mine if r["stage"] == "CALL"], feed=self.top5(key, now), record=self.record(c), tested=self.tested.get(g), active=act,
+                    data_only={"CALL": self.dofl.get(f"{c}|CALL")} if self.dofl.get(f"{c}|CALL") else {})
 
     def brief(self, out, extra, p, last):
         side = "UP" if p >= 0.5 else "DOWN"; parts = [f"min {int(extra.get('minute') or 0)}"]
@@ -196,7 +227,7 @@ class Stages:
             if "lag_p" not in st: st["lag_p"] = p if eng["side"] == "UP" else 1 - p     # first moment the Dell sees the LAG call
             side, src, pc = eng["side"], "LAG BUY", st["lag_p"]
         else:
-            r = next((r for r in reversed(mine) if not r.get("data_only")), None)
+            r = next((r for r in reversed(mine) if r["stage"] == "CALL" and not r.get("data_only")), None)
             if not r: return None
             side, src, pc = r["side"], LABEL[r["stage"]], max(r["p"], 1 - r["p"])
         pw = p if side == "UP" else 1 - p; flip = 1 - pw
@@ -207,14 +238,14 @@ class Stages:
             self.add_feed(c, tk, now, f"✓ flip risk back down to {flip * 100:.0f}% · the market leans {side} again ({src})", "bull" if side == "UP" else "bear")
         if hi or flip < 0.4: st["hi"] = hi
         st.setdefault("max", flip); st["max"] = max(st["max"], flip)
-        return dict(side=side, src=src, grade=grade_of(pc), p_call=round(pc, 3), flip=round(flip, 3), flip_call=round(1 - pc, 3), flip_max=round(st["max"], 3),
+        return dict(side=side, src=src, grade=grade_of(pc), p_call=round(pc, 4), flip=round(flip, 3), flip_call=round(1 - pc, 3), flip_max=round(st["max"], 3),
                     level="HIGH" if flip >= 0.5 else "RISING" if flip >= 0.35 else "LOW")
 
     def review_data_only(self, c, g):
         """Stages whose own recent record fell below their tested average go DATA ONLY for this market (still read and graded,
         so they come back on their own once the record is back at the average)."""
         T = self.tested.get(g) or {}; ch = []
-        for nm, _, _ in STAGES:
+        for nm in ("CALL",):
             avg = (T.get(nm) or {}).get("right")
             if not avg: continue
             X = [r for r in self.rows if r["c"] == c and r["stage"] == nm and r.get("result") and r["t"] >= time.time() - 14 * 86400][-30:]
@@ -335,7 +366,7 @@ class Stages:
     def record(self, c=None, days=14):
         cut = time.time() - days * 86400; R = [r for r in self.rows if r.get("result") and r["t"] >= cut and (c is None or r["c"] == c)]
         out = {}
-        for nm, _, _ in STAGES:
+        for nm in ("CALL",):
             X = [r for r in R if r["stage"] == nm]
             if not X: continue
             d = dict(n=len(X), w=sum(r["result"] == "WIN" for r in X))
@@ -349,13 +380,25 @@ class Stages:
             out[nm] = d
         return out
 
+    def log(self, c, g, now, hours=12):
+        """The Dell's one-call rows for the call log (this market) plus 12-h records for it and its whole group."""
+        cut = now - hours * 3600
+        R = [r for r in self.rows if r["stage"] == "CALL" and r["t"] >= cut]
+        mine = [r for r in R if r["c"] == c]
+        rows = [dict(t1=r["t1"], side=r["side"], branch=f"CALL · grade {r.get('grade') or grade_of(max(r['p'], 1 - r['p']))} · {max(r['p'], 1 - r['p']) * 100:.0f}%"
+                     + (" · DATA ONLY" if r.get("data_only") else ""), ask=r.get("ask"), peak=None, minute=round(15 - r["tl"], 1), result=r.get("result"))
+                for r in mine][::-1][:30]
+        rc = lambda X: dict(w=sum(r.get("result") == "WIN" for r in X), l=sum(r.get("result") == "LOSS" for r in X))
+        return dict(rows=rows, rec=rc(mine), all=rc([r for r in R if r["g"] == g]))
+
+
 
 def _tab(self, c, tk):
     """Tab badge: the latest recorded stage of this window (or the live lean before the opening)."""
     if not tk: return None
-    mine = [r for r in self.rows[-600:] if r["c"] == c and r["tk"] == tk]
+    mine = [r for r in self.rows[-600:] if r["c"] == c and r["tk"] == tk and r["stage"] == "CALL" and not r.get("data_only")]
     if mine:
-        r = mine[-1]; return dict(stage=LABEL[r["stage"]], side=r["side"], conf=max(r["p"], 1 - r["p"]), band=r["band"], final=r["stage"] == "FINAL", verdict=r.get("verdict"))
+        r = mine[-1]; return dict(stage="CALL", side=r["side"], conf=max(r["p"], 1 - r["p"]), band=r["band"], final=True, grade=r.get("grade"))
     return None
 
 

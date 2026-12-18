@@ -271,6 +271,15 @@
       "right": 0.924,
       "cov": 0.6
      }
+    },
+    "CALL": {
+     "right": 0.935,
+     "right_older": 0.932,
+     "cov": 0.637,
+     "min_left": 6.3,
+     "swung": 0.031,
+     "switch_before": 0.408,
+     "days": 83
     }
    },
    "commodity": {
@@ -295,9 +304,175 @@
       "right": 0.915,
       "cov": 0.62
      }
+    },
+    "CALL": {
+     "right": 0.924,
+     "right_older": 0.932,
+     "cov": 0.649,
+     "min_left": 6.5,
+     "swung": 0.04,
+     "switch_before": 0.399,
+     "days": 101
     }
    }
   },
-  "note": "research_stages.py 2026-12-16: blend of Kalshi's price + spot vs target + Kalshi momentum/flow, fit older half, judged newer half; matches Kalshi's own accuracy (no edge); buying any stage's side at the ask lost 1-4%/$ after fees. Commodity whales: following them lost 3-6%/$."
+  "note": "research_stages.py 2026-12-16: blend of Kalshi's price + spot vs target + Kalshi momentum/flow, fit older half, judged newer half; matches Kalshi's own accuracy (no edge); buying any stage's side at the ask lost 1-4%/$ after fees. Commodity whales: following them lost 3-6%/$.",
+  "one": {
+   "E": 9,
+   "C": 0.85,
+   "k": 1,
+   "last": 3
+  },
+  "one_coef": {
+   "crypto": {
+    "11-14": {
+     "names": [
+      "lmid",
+      "z",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.0542,
+      0.9339,
+      0.0589,
+      0.0281,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "8-10": {
+     "names": [
+      "lmid",
+      "z",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.0485,
+      0.9269,
+      0.1296,
+      0.0627,
+      0.0792,
+      0.0,
+      0.0
+     ]
+    },
+    "5-7": {
+     "names": [
+      "lmid",
+      "z",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.0339,
+      0.977,
+      0.0354,
+      0.0137,
+      0.0713,
+      0.0,
+      0.0
+     ]
+    },
+    "3-4": {
+     "names": [
+      "lmid",
+      "z",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      0.0029,
+      0.9692,
+      0.0652,
+      0.2112,
+      0.0592,
+      0.0,
+      0.0
+     ]
+    }
+   },
+   "commodity": {
+    "11-14": {
+     "names": [
+      "lmid",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.0328,
+      1.0478,
+      -0.1734,
+      0.0,
+      -0.0698,
+      -0.0224
+     ]
+    },
+    "8-10": {
+     "names": [
+      "lmid",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.0156,
+      1.0817,
+      -0.1071,
+      -0.0204,
+      -0.0517,
+      -0.0273
+     ]
+    },
+    "5-7": {
+     "names": [
+      "lmid",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      -0.0064,
+      1.0757,
+      -0.1165,
+      -0.0033,
+      -0.0024,
+      -0.0342
+     ]
+    },
+    "3-4": {
+     "names": [
+      "lmid",
+      "dmid1",
+      "dmid5",
+      "ofi3",
+      "whale"
+     ],
+     "w": [
+      0.0137,
+      1.083,
+      -0.216,
+      -0.01,
+      -0.0024,
+      -0.0397
+     ]
+    }
+   }
+  },
+  "one_note": "research_onecall.py 2026-12-18: ONE call per window, the first time from 9 to 3 min left that the per-minute forecast holds the same side at >=85% for 2 readings in a row. Unseen days: crypto 93.5% right (older half 93.2%), a call in 64% of windows, ~6.3 min left, forecast later swung against it in 3.1%; commodities 92.4% (93.2%), 65%, ~6.5 min left, 4.0%. The old opening/check-in/final readings switched sides in ~40% of windows. Buying the call at the ask still lost ~1%/$ after fees (no profit edge)."
  }
 }

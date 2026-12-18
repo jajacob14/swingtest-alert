@@ -164,7 +164,7 @@ button.link{background:none;color:var(--dim);padding:0;text-decoration:underline
 .hist i.u{color:var(--g);border-color:var(--gd)}.hist i.d{color:var(--p);border-color:var(--pd)}
 .onlyc,.onlym{}
 body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none!important}
-.stg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:2px 0 8px}
+.stg{display:grid;grid-template-columns:1fr;gap:6px;margin:2px 0 8px}
 .stg div{border:1px solid var(--line2);padding:5px 7px;min-width:0;font-size:11px;line-height:1.3}
 .stg i{display:block;font-style:normal;font-size:9.5px;letter-spacing:.16em;color:var(--dim)}
 .stg b{font-size:15px;letter-spacing:.02em}.stg em{display:block;font-style:normal;color:var(--grey);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -331,7 +331,7 @@ body.g-commodity .onlyc{display:none!important}body.g-crypto .onlym{display:none
   </section>
 
   <section class="pnl">
-    <div class="ph"><b>Call log</b><span class="lt"><button id="lgE" class="on" onclick="setLog('E')">ENGINE</button><button id="lgB" onclick="setLog('B')">OLD BOT</button></span><i class="rec" id="rec"></i></div>
+    <div class="ph"><b>Call log</b><span class="lt"><button id="lgD" class="on" onclick="setLog('D')">DELL CALLS</button><button id="lgE" onclick="setLog('E')">LAG</button><button id="lgB" onclick="setLog('B')">OLD BOT</button></span><i class="rec" id="rec"></i></div>
     <div class="scroll"><table class="log"><thead><tr><th>Window</th><th>Call</th><th>Branch</th><th>Ask</th><th>Peak</th><th>Min</th><th>Result</th></tr></thead><tbody id="calls"></tbody></table></div>
     <div class="foot">The bot's ⭐ calls, 🔐 locks, 🚨 flips and ⏱ lags from your ntfy channel (last 12 h, then live). Peak = the best price you could have sold at after the call (TP90 = it reached 90¢). Result = how Kalshi settled.</div>
   </section>
@@ -405,7 +405,7 @@ function tabs() {
   $("tabs").innerHTML = T.map(x => {
     const ec = x.eng_call, sg = x.stg;                      // ⏱ LAG buy (final) · the latest stage reading of this window
     const v = sg ? sg.side : ec ? ec.side : null;
-    const icon = (ec ? `<span title="⏱ LAG buy ${esc(ec.side)}">⏱</span>` : "") + (sg ? `<span class="sb ${sg.side === "UP" ? "up" : "dn"}">${sg.final ? "🔒" : sg.stage === "CHECK-IN" ? "CHK" : "OPN"} ${(sg.conf * 100).toFixed(0)}%</span>` : "");
+    const icon = (ec ? `<span title="⏱ LAG buy ${esc(ec.side)}">⏱</span>` : "") + (sg ? `<span class="sb ${sg.side === "UP" ? "up" : "dn"}">🔒 ${(sg.conf * 100).toFixed(0)}%</span>` : "");
     const d = x.dist == null ? `<span class="dim">waiting…</span>` : `<span class="${x.dist >= 0 ? "up" : "dn"}">${x.dist >= 0 ? "▲" : "▼"} ${sgn(x.dist, a => fmt(a, x.px))} (${sgn(x.dist_pct, a => a.toFixed(2))}%)</span>`;
     return `<div class="tab ${x.coin === coin ? "on" : ""}" data-c="${esc(x.coin)}"><div class="r1"><span>${esc(x.coin)} ${icon}</span><span class="v ${v || ""}">${v || "—"}</span></div>
       <div class="r2">${x.closed ? '<span class="am">closed · break</span>' : d}</div><div class="r3">${x.px != null ? fmt(x.px) : ""}${x.kmid != null ? " · UP " + c0(x.kmid) : ""}${x.tl != null ? " · " + Math.max(0, x.tl).toFixed(1) + "m" : ""}</div></div>`;
@@ -466,9 +466,9 @@ function tape(s) {
     <circle cx="${X(last[0])}" cy="${Y(last[1])}" r="3.5" fill="#fff"/>`;
 }
 
-let logSrc = "E";
-try { logSrc = localStorage.getItem("logSrc") || "E"; } catch (e) {}
-function setLog(v) { logSrc = v; try { localStorage.setItem("logSrc", v); } catch (e) {} if (window.lastS) render(window.lastS); }
+let logSrc = "D";
+try { logSrc = localStorage.getItem("logSrc2") || "D"; } catch (e) {}
+function setLog(v) { logSrc = v; try { localStorage.setItem("logSrc2", v); } catch (e) {} if (window.lastS) render(window.lastS); }
 function render(s) {
   window.lastS = s; tvRatings(s);
   const V = s.verdict || {word: "STAY OUT", fired: []}, side = V.side;
@@ -494,7 +494,7 @@ function render(s) {
   if (V.tvc) chips.push(`<span class="chip lk">📺 TradingView confirms</span>`);
   if (V.lvc) chips.push(`<span class="chip lk" title="${esc(V.lvc)}">📐 ${esc(V.lvc.split(":")[0])}</span>`);
   if (V.called_min) chips.push(`<span class="chip lk">⏱ LAG BUY ${esc(side)}${V.ask != null ? " ≤" + c0(V.ask) : ""} · ${s.t1 ? fmtT(s.t1 - 900) + "–" + fmtT(s.t1) + " window" : ""} · called min ${V.called_min} · final</span>`);
-  else if (V.off) chips.push(`<span class="chip">⏱ LAG buys off on this market · stage calls on</span>`);
+  else if (V.off) chips.push(`<span class="chip">⏱ LAG buys off on this market · Dell calls on</span>`);
   else if (!side && !s.stages && EG.lean) chips.push(`<span class="chip lean">${esc(EG.lean_branch || "")} → ${esc(EG.lean)}${(EG.blocked || []).length ? " · blocked" : " · waiting for the call window"}</span>`);
   else if (!side && !s.stages && LN) chips.push(`<span class="chip lean">live lean ${esc(LN.side)} ${(LN.p * 100).toFixed(0)}% · ${esc(LN.strength)}${LN.agree ? "" : " · signals split"} · not a bot call</span>`);
   else if (!side && !s.stages) chips.push(`<span class="chip">no branch fired</span>`);
@@ -618,18 +618,19 @@ function render(s) {
   $("gmeta").textContent = `${nb} against · ${nw} caution`;
   $("events").innerHTML = (s.events || []).length ? s.events.slice().reverse().map(e => `<div><em>min ${e.minute}:</em> ${esc(e.text)}</div>`).join("") : "<em>nothing yet this round</em>";
   const ER = s.eng_record || {w: 0, l: 0, aw: 0, al: 0};
-  const rc = logSrc === "E" ? {w: ER.w, l: ER.l} : (s.record || {w: 0, l: 0}), n = rc.w + rc.l;
-  const ra = logSrc === "E" ? {w: ER.aw, l: ER.al} : s.record_all;
+  const DL = s.dell_log || {rows: [], rec: {w: 0, l: 0}, all: null};
+  const rc = logSrc === "D" ? DL.rec : logSrc === "E" ? {w: ER.w, l: ER.l} : (s.record || {w: 0, l: 0}), n = rc.w + rc.l;
+  const ra = logSrc === "D" ? DL.all : logSrc === "E" ? {w: ER.aw, l: ER.al} : s.record_all;
   $("rec").innerHTML = `<span class="up">W ${rc.w}</span> · <span class="dn">L ${rc.l}</span>` + (n ? ` · ${(rc.w / n * 100).toFixed(0)}%` : "") + (ra ? ` <span class="dim">· all ${group === "crypto" ? "coins" : "markets"} ${ra.w}-${ra.l} (12 h)</span>` : "");
-  $("lgE").className = logSrc === "E" ? "on" : ""; $("lgB").className = logSrc === "B" ? "on" : "";
-  const CL = logSrc === "E" ? (s.eng_calls || []).map(x => Object.assign({}, x, {branch: x.branch + (x.grade ? " · grade " + x.grade : "")})) : (s.calls || []);
+  $("lgD").className = logSrc === "D" ? "on" : ""; $("lgE").className = logSrc === "E" ? "on" : ""; $("lgB").className = logSrc === "B" ? "on" : "";
+  const CL = logSrc === "D" ? DL.rows : logSrc === "E" ? (s.eng_calls || []).map(x => Object.assign({}, x, {branch: x.branch + (x.grade ? " · grade " + x.grade : "")})) : (s.calls || []);
   $("calls").innerHTML = CL.map(x => {
     const rd = fmtT(x.t1 - 900) + "–" + fmtT(x.t1);
     const tp = x.peak != null && x.peak >= .9;
     const res = x.result === "WIN" ? `<span class="pill w">WIN${tp ? " TP90" : ""}</span>` : x.result === "LOSS" ? `<span class="pill l">LOSS${tp ? " · TP90 HIT" : ""}</span>` : `<span class="pill o">${x.t1 > Date.now() / 1000 ? "OPEN" : "SETTLING"}</span>`;
     const prf = x.went ? `<div class="dim" style="font-size:10px">went ${esc(x.went)}${x.settle != null && x.target != null ? ` · settled ${fmt(x.settle)} vs ${fmt(x.target)}` : ""}${x.regraded ? ` · corrected (${esc(x.regraded)})` : ""}</div>` : "";
     return `<tr><td>${esc(rd)}</td><td class="${cls(x.side)}">${x.side === "UP" ? "▲ UP" : "▼ DOWN"}</td><td>${esc(x.branch)}${x.tier ? `<div class="dim" style="font-size:10px">${x.tier === "STRONG" ? "★ STRONG" : x.tier === "CONFIDENT" ? "◆ CONFIDENT" : "STANDARD"}</div>` : ""}</td><td>${c0(x.ask)}</td><td>${x.peak != null ? (x.peak * 100).toFixed(1) + "¢" : "—"}</td><td>${x.minute}</td><td>${res}${prf}</td></tr>`;
-  }).join("") || `<tr><td colspan="7" class="dim">${logSrc === "E" ? "no engine calls for " + coin + " yet: they are logged on this computer from when the dashboard is running" : s.bot_on ? "no calls in the last 12 h for " + coin : "connect the " + (group === "crypto" ? "crypto" : "commodity") + " ntfy topic (top of the page) to load the bot's calls"}</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="dim">${logSrc === "D" ? "no Dell calls for " + coin + " in the last 12 h yet: one call per window at most, only when the forecast holds 85%+ for 2 minutes" : logSrc === "E" ? "no engine calls for " + coin + " yet: they are logged on this computer from when the dashboard is running" : s.bot_on ? "no calls in the last 12 h for " + coin : "connect the " + (group === "crypto" ? "crypto" : "commodity") + " ntfy topic (top of the page) to load the bot's calls"}</td></tr>`;
   const Tr = s.chart || {}, tw = r => !r ? "—" : `<span class="${r.trend === "bullish" ? "up" : r.trend === "bearish" ? "dn" : "dim"}">${r.trend === "bullish" ? "▲ bullish" : r.trend === "bearish" ? "▼ bearish" : "↔ mixed"}</span>`;
   const LV = s.live || null;
   $("lcand").innerHTML = !LV ? "" : ["1m", "5m", "15m"].map(m => { const r = LV[m]; if (!r) return "";
@@ -678,25 +679,30 @@ function clock() {
   $("clock").textContent = `${m}:${String(s).padStart(2, "0")}`;
   const rc = $("ringc"); rc.style.strokeDashoffset = (351.9 * (1 - l / 900)).toFixed(1); rc.style.stroke = l < 60 ? "#ff2e6e" : l < 180 ? "#ffb21e" : "#3dff8f";
 }
-// ---- 3-stage calls + 2-min feed ----
-const SLAB = {OPENING: "OPENING", CHECKIN: "CHECK-IN", FINAL: "FINAL"}, SAT = {OPENING: 13, CHECKIN: 10, FINAL: 5};
+// ---- ONE steady call per window + KEY SIGNALS ----
 function stageUI(s, closed, w) {
-  const SG = s.stages, SR = {}; ((SG && SG.rows) || []).forEach(r => SR[r.stage] = r);
-  const latest = [SR.FINAL, SR.CHECKIN, SR.OPENING].find(r => r && !r.data_only);
+  const SG = s.stages, r = ((SG && SG.rows) || []).find(x => x.stage === "CALL"), O = (SG && SG.one) || {}, T = s.tl;
+  const dof = SG && SG.data_only && SG.data_only.CALL;
   if (!closed && SG) {
-    if (latest) { w.className = "word " + latest.side; w.innerHTML = latest.side; }
-    else { w.className = "word L" + SG.side; w.innerHTML = SG.side; }
+    if (r && !r.data_only) { w.className = "word " + r.side; w.innerHTML = r.side; }
+    else if (r || dof) { w.className = "word STAY"; w.innerHTML = "DATA<br>ONLY"; }
+    else if (O.state === "NO CALL") { w.className = "word STAY"; w.innerHTML = "NO CALL"; }
+    else { w.className = "word STAY"; w.innerHTML = "WAITING"; }
   }
-  const T = s.tl;
-  const cell = nm => { const r = SR[nm], at = SAT[nm], lab = SLAB[nm];
+  let cellH = "";
+  if (SG && !closed) {
+    const need = Math.round((O.need || .85) * 100), cfn = O.conf != null ? Math.round(O.conf * 100) : null;
     if (r) { const cf = Math.max(r.p, 1 - r.p), gr = r.grade || (cf >= .85 ? "A" : cf >= .75 ? "B" : cf >= .65 ? "C" : "D");
-      if (r.data_only) return `<div class="${r.side} dof"><i>${lab} · ${at}m · DATA ONLY</i><b>${r.side === "UP" ? "▲" : "▼"} ${(cf * 100).toFixed(0)}%</b><em title="${esc(r.data_only)}">not a call · ${esc(r.data_only)}</em></div>`;
-      return `<div class="${r.side}${nm === "FINAL" ? " fin" : ""}"><i>${nm === "FINAL" ? "🔒 " : ""}${lab} · ${at}m</i><b>${r.side === "UP" ? "▲" : "▼"} ${r.side} ${(cf * 100).toFixed(0)}%<span class="gr">${gr}</span></b><em>${esc(r.band)}${r.verdict ? " · " + esc(r.verdict) : ""}${r.ask != null ? " · ask " + c0(r.ask) : ""}${r.value ? " · value" : ""}</em></div>`; }
-    const dof = SG && SG.data_only && SG.data_only[nm];
-    if (dof) return `<div class="pend dof"><i>${lab} · ${at}m · DATA ONLY</i><b>—</b><em title="${esc(dof)}">${esc(dof)}</em></div>`;
-    const pend = T == null || T > at, live = SG && SG.stage_now === nm;
-    return `<div class="pend${live ? " now" : ""}"><i>${lab} · ${at}m left</i><b>${pend ? (live && SG ? (SG.side === "UP" ? "▲ " : "▼ ") + (SG.conf * 100).toFixed(0) + "%" : "—") : "missed"}</b><em>${pend ? (T != null ? "in " + Math.max(0, T - at).toFixed(1) + " min" + (live ? " · leaning now" : "") : "") : "the Dell wasn't running then"}</em></div>`; };
-  $("stg").innerHTML = SG && !closed ? cell("OPENING") + cell("CHECKIN") + cell("FINAL") : "";
+      cellH = r.data_only
+        ? `<div class="${r.side} dof"><i>CALL · ${r.tl.toFixed(1)}m left · DATA ONLY</i><b>${r.side === "UP" ? "▲" : "▼"} ${(cf * 100).toFixed(0)}%</b><em title="${esc(r.data_only)}">not a call · ${esc(r.data_only)}</em></div>`
+        : `<div class="${r.side} fin"><i>🔒 CALL · made at ${r.tl.toFixed(1)}m left · final to the close</i><b>${r.side === "UP" ? "▲" : "▼"} ${r.side} ${(cf * 100).toFixed(0)}%<span class="gr">${gr}</span></b><em>held ${need}%+ for ${r.held || 2} minutes${r.ask != null ? " · ask " + c0(r.ask) : ""}${r.value ? " · value" : ""}</em></div>`;
+    } else if (O.state === "NO CALL") cellH = `<div class="pend"><i>CALL</i><b>NO CALL</b><em>the forecast never held ${need}%+ for 2 minutes in a row between ${O.E} and ${O.last} min left · sit this window out</em></div>`;
+    else {
+      const early = T != null && T > O.E + 0.5;
+      cellH = `<div class="pend now"><i>CALL · WAITING${dof ? " · DATA ONLY" : ""}</i><b>${cfn != null ? cfn + "%" : "—"} <span class="dim" style="font-size:11px">sure now · needs ${need}%</span></b><em>${dof ? esc(dof) : early ? `call window opens in ${O.opens_in} min (${O.E} min left) · no side shown until the call` : `held ${O.held || 0}/${O.of || 2} min · the call comes once ${need}%+ holds ${O.of || 2} min in a row · last chance ${O.last} min left`}</em></div>`;
+    }
+  }
+  $("stg").innerHTML = cellH;
   const A = SG && !closed && SG.active, fl = $("flipln");
   if (A) {
     const fr = A.flip * 100, d = (A.flip - A.flip_call) * 100;
@@ -709,12 +715,11 @@ function stageUI(s, closed, w) {
   } else fl.innerHTML = "";
   const fd = (SG && SG.feed) || [];
   $("sfeed").innerHTML = fd.length ? fd.slice(0, 5).map(x => `<li class="${esc(x.kind)}"><time>${fmtT(x.t)}</time>${esc(x.txt)}</li>`).join("") : `<li class="dim">${closed ? "no open window" : SG ? "no strong signals yet this window · whales, sharp moves, level breaks and TradingView flips show here" : "waiting for Kalshi's price…"}</li>`;
-  $("sfeedn").textContent = SG ? `forecast now ${SG.side} ${(SG.conf * 100).toFixed(0)}% · ${SG.band}` : "";
+  $("sfeedn").textContent = "";
   const TS = SG && SG.tested, RC = (SG && SG.record) || {};
   let ft = "";
-  if (TS) ft += `tested ${TS.days} days: ` + ["OPENING", "CHECKIN", "FINAL"].filter(k => TS[k]).map(k => `${SLAB[k].toLowerCase()} ${(TS[k].right * 100).toFixed(0)}%` + (TS[k].c80 ? ` (≥80% ones ${(TS[k].c80.right * 100).toFixed(0)}%)` : "")).join(" · ") + " right";
-  const rk = ["OPENING", "CHECKIN", "FINAL"].filter(k => RC[k]);
-  if (rk.length) ft += (ft ? " · " : "") + `Dell's own ${esc(coin)} 14d: ` + rk.map(k => `${SLAB[k].toLowerCase()} ${RC[k].w}–${RC[k].n - RC[k].w}`).join(" · ");
+  if (TS && TS.CALL) ft += `tested ${TS.CALL.days || TS.days} days on unseen windows: calls ${(TS.CALL.right * 100).toFixed(1)}% right · a call in ${(TS.CALL.cov * 100).toFixed(0)}% of windows · forecast later swung against it in ${(TS.CALL.swung * 100).toFixed(1)}%`;
+  if (RC.CALL) ft += (ft ? " · " : "") + `Dell's own ${esc(coin)} 14d: ${RC.CALL.w}–${RC.CALL.n - RC.CALL.w}`;
   const on = !!s.alert_topic_on, ex = $("sfalert");
   if (!ex || ex.dataset.on !== String(on)) {
     $("sfeedft").innerHTML = `<span id="sftest"></span><div id="sfalert" data-on="${on}" style="margin-top:3px">` + (on ? `📣 whale alerts also go to your phone (ntfy) · <button onclick="setAlertTopic('')">turn off</button>`

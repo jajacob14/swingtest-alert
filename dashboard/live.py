@@ -21,12 +21,12 @@ import numpy as np, requests
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, ROOT)
 import trend as T
-VERSION = "2026-12-18.1 · call grade + live FLIP RISK line · below-normal markets go DATA ONLY · KEY SIGNALS box: whales $5K+ and bullish/bearish signals for the next few min · 🐋 whale tiers from backtests (position-altering / confirms / against) · alerts only for the market on screen · 3-stage calls on every market (opening 13m · check-in 10m · 🔒 final 5m) · 2-min live feed · 🐋 whale alerts"
+VERSION = "2026-12-18.2 · ONE steady call per window (waits for 85%+ held 2 min, from 9 min left; never switches) · call grade + live FLIP RISK · below-normal markets go DATA ONLY · KEY SIGNALS box · 🐋 whales $5K+"
 import engine as EN
 import dellmodel as DM
 import learn as LN                                               # the Dell learning from its own results (learn.json)
 LEARN = LN.Learn()
-import stages as SG                                              # 3-stage calls on every market, 2-min feed, whale alerts
+import stages as SG                                              # one steady call per window on every market, KEY SIGNALS, whale alerts
 STG = SG.Stages()
 STG.on_screen = lambda c: time.time() - FOCUS.get(c, 0) < 15    # whale pushes only for the market a page is showing
 SLOCK = {}                                                       # one state() at a time per market (page + background sweep)                                           # the Dell's own model % (the bots' exact model code, run here)
@@ -1237,7 +1237,7 @@ def minute_vol(c, trades, now):
 
 
 def stage_step(c, out, now):
-    """3-stage calls + 2-min feed + whale alerts for this market (runs for every market every few seconds)."""
+    """The Dell's one call per window + KEY SIGNALS + whale alerts for this market (runs for every market every few seconds)."""
     try:
         g = GROUP[c]
         allt = list(S[c]["trades"]); tr = [x for x in allt[-6000:] if now - x[0] <= 300]
@@ -1277,6 +1277,8 @@ def terminal(c, out, now):
         if lv and lv["tl"] >= 3: LEARN.lv_log(c, now, lv["px"], lv["sg"], (lv.get("S") or {}).get("px"), (lv.get("R") or {}).get("px"), min(6, int(lv["tl"])))
     except Exception as e: out["lvl"] = None; S[c]["err"] = f"levels: {str(e)[:60]}"
     rows = CALLS.get(c, []); out["calls"] = rows[::-1][:30]
+    try: out["dell_log"] = STG.log(c, GROUP[c], now)
+    except Exception: out["dell_log"] = None
     out["record"] = dict(w=sum(x["result"] == "WIN" for x in rows), l=sum(x["result"] == "LOSS" for x in rows))
     grp = [v for k, v in CALLS.items() if GROUP[k] == GROUP[c]]
     out["record_all"] = dict(w=sum(x["result"] == "WIN" for v in grp for x in v), l=sum(x["result"] == "LOSS" for v in grp for x in v))
