@@ -36,7 +36,7 @@
   "PLATINUM": "KXPLATINUM15M-26DEC181700-00",
   "PALLADIUM": "KXPALLADIUM15M-26DEC181645-45"
  },
- "skipslot": "2026-12-19 02:16",
+ "skipslot": "2026-12-19 02:22",
  "lpos": {},
  "skipped": {
   "12:00\u201312:15": [
@@ -9656,7 +9656,7 @@
    }
   }
  },
- "boardslot": "02:10",
+ "boardslot": "02:20",
  "kp": {
   "BRENT": {
    "p": 0.99,
